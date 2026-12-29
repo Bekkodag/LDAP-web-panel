@@ -46,6 +46,8 @@ Settings and the keytab are stored encrypted: Argon2id derives a key from the ma
 
 To look around without preparing AD, choose the AD login and password option on the setup page. The panel then runs read-only with any domain account: only that account can sign in, nothing in AD is changed, and the API is off.
 
+Access follows AD groups: members of `AD-Panel-Admins` are superadmins, members of `AD-Panel-Viewers` can only look. Each user can turn on TOTP, and the settings can require it for superadmins or for everyone. If a phone is lost, another superadmin resets it, or run `docker compose exec panel python -m app.totp reset LOGIN`.
+
 The keytab is as sensitive as a password. Never commit or email it.
 
 ## Use the API

@@ -1,6 +1,7 @@
 """AD web-panel: HTTP API va statik interfeys."""
 import ipaddress
 import secrets
+import time
 from pathlib import Path
 from typing import Annotated
 
@@ -12,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException
 
-from . import api, core, setup
+from . import api, core, setup, totp
 from .apps import SCOPES, App
 from .core import apps, audit, audited, client_ip, ldap_problem, log, sessions, verify_login
 from .directory import is_within
@@ -21,7 +22,7 @@ from .sessions import Session
 
 COOKIE = "__Host-adpanel"
 STATIC = Path(__file__).parent / "static"
-VERSION = "1.3.2"
+VERSION = "1.4.0"
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
        "form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 # Swagger UI sahifaga inline style qo'yadi, shuning uchun faqat /docs da yumshatilgan
@@ -89,17 +90,55 @@ def on_crash(request: Request, _: Exception):
     return failure(request, PanelError("Ichki xato. Server logini ko'ring.", 500, "internal_error"))
 
 
-def current(request: Request) -> Session:
-    session = sessions.get(request.cookies.get(COOKIE))
+ROLE_CHECK_SECONDS = 60
+
+
+def signed_in(request: Request) -> Session:
+    """Sessiya. Rol har daqiqada AD dan qayta o'qiladi: guruhdan chiqarilgan odam panelda qolib ketmasin."""
+    token = request.cookies.get(COOKIE)
+    session = sessions.get(token)
     if session is None:
         raise PanelError("Sessiya tugagan, qayta kiring.", 401, "unauthorized")
+    if time.monotonic() - session.role_checked > ROLE_CHECK_SECONDS:
+        with core.directory.connect() as ad:
+            role = ad.role(session.dn)
+        if role is None:
+            sessions.drop(token)
+            raise PanelError("Panelga ruxsatingiz olib tashlangan.", 401)
+        session.role, session.role_checked = role, time.monotonic()
+        session.needs_totp = totp_required(role) and session.guid not in core.totp.enabled()
     return session
 
 
-def writer(request: Request, session: Session = Depends(current)) -> Session:
+def current(session: Session = Depends(signed_in)) -> Session:
+    if session.needs_totp:
+        raise PanelError("Avval TOTP ni yoqing.", 403)
+    return session
+
+
+def check_csrf(request: Request, session: Session) -> Session:
     if not secrets.compare_digest(request.headers.get("x-csrf-token", "").encode(), session.csrf.encode()):
         raise PanelError("CSRF tekshiruvidan o'tmadi, sahifani yangilang.", 403)
     return session
+
+
+def self_writer(request: Request, session: Session = Depends(signed_in)) -> Session:
+    """O'z sessiyasi va TOTP sini o'zgartirish: hamma rolga mumkin."""
+    return check_csrf(request, session)
+
+
+def superadmin(session: Session = Depends(current)) -> Session:
+    if session.role != "superadmin":
+        raise PanelError("Bu amal faqat superadmin uchun.", 403)
+    return session
+
+
+def writer(request: Request, session: Session = Depends(superadmin)) -> Session:
+    return check_csrf(request, session)
+
+
+def totp_required(role: str) -> bool:
+    return core.settings.totp == "all" or (core.settings.totp == "admins" and role == "superadmin")
 
 
 class Body(BaseModel):
@@ -109,6 +148,7 @@ class Body(BaseModel):
 class LoginBody(BaseModel):
     username: str = Field(min_length=1, max_length=256)
     password: str = Field(max_length=256)
+    code: str = Field("", max_length=20)
 
 
 class DnBody(Body):
@@ -136,7 +176,17 @@ def me_payload(session: Session) -> dict:
     return {"username": session.username, "display_name": session.display_name, "csrf": session.csrf,
             "base_dn": core.settings.base_dn, "managed_ous": core.settings.managed_ous,
             "domain": core.settings.realm.lower(), "upn_suffix": core.settings.upn_suffix,
-            "read_only": core.settings.read_only}
+            "read_only": core.settings.read_only, "role": session.role,
+            "needs_totp": session.needs_totp, "totp_enabled": session.guid in core.totp.enabled(),
+            "totp_required": totp_required(session.role)}
+
+
+def check_code(guid: str, code: str) -> None:
+    if not core.limiter.reserve("totp", guid, 5):
+        raise PanelError("Kod ko'p marta xato kiritildi. 15 daqiqadan keyin qayta urining.", 429, "too_many_attempts")
+    if not core.totp.verify(guid, code):
+        raise PanelError("TOTP kodi noto'g'ri yoki ishlatib bo'lingan. Yangi kodni kiriting.", 401)
+    core.limiter.forget("totp", guid)
 
 
 @app.post("/api/login", include_in_schema=False)
@@ -147,20 +197,27 @@ def login(body: LoginBody, request: Request, response: Response):
             entry = verify_login(ad, typed, body.password, f"ip:{ip}", 30)
             if entry is None:
                 raise PanelError("Login yoki parol noto'g'ri.", 401)
-            if not ad.is_panel_admin(entry.dn):
-                raise PanelError(f"Sizda ruxsat yo'q: {core.settings.admin_group} guruhiga a'zo emassiz.", 403)
+            role = ad.role(entry.dn)
+            if role is None:
+                raise PanelError("Sizda panelga kirish ruxsati yo'q. Administrator sizni panel guruhiga qo'shishi kerak.", 403)
+        enabled = entry.guid in core.totp.enabled()
+        if enabled and not body.code.strip():
+            return {"code_required": True}
+        if enabled:
+            check_code(entry.guid, body.code)
     except PanelError as exc:
         audit.write(typed, "login", "", "rad etildi", ip, exc.message)
         raise
     sam = entry.get("sAMAccountName")
-    token, session = sessions.create(username=sam, display_name=entry.get("displayName") or sam, dn=entry.dn)
+    token, session = sessions.create(username=sam, display_name=entry.get("displayName") or sam, dn=entry.dn,
+                                     guid=entry.guid, role=role, needs_totp=totp_required(role) and not enabled)
     audit.write(sam, "login", "", "ok", ip)
     response.set_cookie(COOKIE, token, secure=True, httponly=True, samesite="strict", path="/")
     return me_payload(session)
 
 
 @app.post("/api/logout", include_in_schema=False)
-def logout(request: Request, response: Response, session: Session = Depends(writer)):
+def logout(request: Request, response: Response, session: Session = Depends(self_writer)):
     sessions.drop(request.cookies.get(COOKIE))
     audit.write(session.username, "logout", "", "ok", client_ip(request))
     response.delete_cookie(COOKIE, secure=True, httponly=True, samesite="strict", path="/")
@@ -168,7 +225,45 @@ def logout(request: Request, response: Response, session: Session = Depends(writ
 
 
 @app.get("/api/me", include_in_schema=False)
-def me(session: Session = Depends(current)):
+def me(session: Session = Depends(signed_in)):
+    return me_payload(session)
+
+
+# --- TOTP: har kim o'zinikini boshqaradi ---
+
+class CodeBody(Body):
+    code: str = Field(min_length=6, max_length=20)
+
+
+@app.post("/api/totp/start", include_in_schema=False)
+def totp_start(session: Session = Depends(self_writer)):
+    if session.guid in core.totp.enabled():
+        raise PanelError("TOTP allaqachon yoqilgan.", 409, "conflict")
+    session.new_secret = secrets.token_bytes(20)
+    return totp.enrollment(session.new_secret, session.username, core.settings.realm.lower())
+
+
+@app.post("/api/totp/enable", include_in_schema=False)
+def totp_enable(body: CodeBody, request: Request, session: Session = Depends(self_writer)):
+    if not session.new_secret or session.guid in core.totp.enabled():
+        raise PanelError("TOTP ni yoqishni qaytadan boshlang.", 409, "conflict")
+    if not core.totp.enable(session.guid, session.username, session.new_secret, body.code):
+        raise PanelError("Kod mos kelmadi. Telefon vaqti to'g'ri ekanini tekshiring.")
+    session.new_secret, session.needs_totp = b"", False
+    audit.write(session.username, "TOTP yoqish", session.dn, "ok", client_ip(request))
+    return me_payload(session)
+
+
+@app.post("/api/totp/disable", include_in_schema=False)
+def totp_disable(body: CodeBody, request: Request, session: Session = Depends(self_writer)):
+    if totp_required(session.role):
+        raise PanelError("Sozlamalarda TOTP majburiy qilingan, uni o'chirib bo'lmaydi.", 403)
+    try:
+        check_code(session.guid, body.code)
+    except PanelError as exc:  # 401 brauzerda sessiya tugadi degani
+        raise PanelError(exc.message, 429 if exc.status == 429 else 400, exc.code) from None
+    core.totp.remove(session.guid)
+    audit.write(session.username, "TOTP o'chirish", session.dn, "ok", client_ip(request))
     return me_payload(session)
 
 
@@ -238,7 +333,31 @@ def enable_user(body: DnBody, request: Request, session: Session = Depends(write
     return change(request, session, "enable", body.dn, lambda ad: ad.set_disabled(body.dn, False, session.dn).summary())
 
 
-# --- API ilovalari (panel adminlari boshqaradi) ---
+# --- Panelga kira oladiganlar ---
+
+@app.get("/api/panel-users", include_in_schema=False)
+def panel_users(_: Session = Depends(superadmin)):
+    with core.directory.connect() as ad:
+        users = ad.panel_users()
+    enabled = core.totp.enabled()
+    return {"admin_group": core.settings.admin_group, "viewer_group": core.settings.viewer_group,
+            "items": [{k: v for k, v in u.items() if k != "guid"} | {"totp": u["guid"] in enabled} for u in users]}
+
+
+@app.post("/api/panel-users/totp-reset", include_in_schema=False)
+def totp_reset(body: DnBody, request: Request, session: Session = Depends(writer)):
+    if body.dn.lower() == session.dn.lower():
+        raise PanelError("O'zingiznikini TOTP oynasida o'chiring.", 403)
+
+    def work(ad):
+        guid = ad.read(body.dn, ["objectGUID"]).guid
+        core.totp.remove(guid)
+        sessions.drop_user(guid)
+    change(request, session, "TOTP ni tiklash", body.dn, work)
+    return {"ok": True}
+
+
+# --- API ilovalari (superadminlar boshqaradi) ---
 
 class NewApp(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -256,7 +375,7 @@ def app_view(a: App) -> dict:
 
 
 @app.get("/api/apps", include_in_schema=False)
-def list_apps(_: Session = Depends(current)):
+def list_apps(_: Session = Depends(superadmin)):
     return {"scopes": SCOPES, "items": [app_view(a) for a in apps.list()]}
 
 

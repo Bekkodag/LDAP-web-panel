@@ -30,7 +30,7 @@ def login(name="bek", password=PW):
     c = TestClient(main.app, base_url="https://testserver")
     r = c.post("/api/login", json={"username": name, "password": password})
     if r.status_code == 200:
-        c.headers["X-CSRF-Token"] = r.json()["csrf"]
+        c.headers["X-CSRF-Token"] = r.json().get("csrf", "")
     return c, r
 
 

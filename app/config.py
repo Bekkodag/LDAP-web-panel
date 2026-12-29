@@ -11,7 +11,8 @@ HOST_RE = re.compile(r"(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0
 
 # /setup sahifasidagi maydonlar va ularning boshlang'ich qiymatlari
 DEFAULTS = {
-    "auth": "keytab", "service_user": "", "domain": "", "dc_hosts": [], "panel_host": "", "admin_group": "AD-Panel-Admins", "managed_ous": [],
+    "auth": "keytab", "service_user": "", "domain": "", "dc_hosts": [], "panel_host": "", "admin_group": "AD-Panel-Admins", "viewer_group": "AD-Panel-Viewers",
+    "totp": "optional", "managed_ous": [],
     "upn_suffix": "", "idle_minutes": 30, "max_hours": 8, "login_attempts": 4, "api_rate": 300,
 }
 
@@ -25,6 +26,8 @@ class Settings:
     service_principal: str
     keytab: str
     admin_group: str
+    viewer_group: str
+    totp: str  # optional, admins, all: kimga majburiy
     managed_ous: tuple[str, ...]
     upn_suffix: str
     idle_minutes: int
@@ -75,7 +78,8 @@ def build(values: dict, keytab: str, password: str = "") -> Settings:
     return Settings(
         realm=domain.upper(), dc_hosts=hosts, base_dn=base_dn,
         panel_host=panel_host, service_principal=f"HTTP/{panel_host}@{domain.upper()}",
-        keytab=keytab, admin_group=group, managed_ous=() if read_only else managed,
+        keytab=keytab, admin_group=group, viewer_group=values["viewer_group"].strip(),
+        totp=values["totp"], managed_ous=() if read_only else managed,
         read_only=read_only, service_user=user, service_password=password if read_only else "",
         upn_suffix=_host("UPN qo'shimchasi", suffix) if suffix else domain,
         **{k: values[k] for k in ("idle_minutes", "max_hours", "login_attempts", "api_rate")})

@@ -39,7 +39,9 @@
     </div></fieldset>
 
     <fieldset data-auth="keytab"><legend>Ruxsatlar</legend><div class="grid">
-      <label>Panelga kiradigan guruh<input name="admin_group" spellcheck="false" required></label>
+      <label>Superadminlar guruhi<input name="admin_group" spellcheck="false" required><small class="muted">Hamma narsani boshqaradi.</small></label>
+      <label>Kuzatuvchilar guruhi<input name="viewer_group" spellcheck="false"><small class="muted">Faqat ko'radi. Bo'sh bo'lsa, bu rol yo'q.</small></label>
+      <label>TOTP<select name="totp"><option value="optional">Har kim xohlasa yoqadi</option><option value="admins">Superadminlarga majburiy</option><option value="all">Hammaga majburiy</option></select></label>
       <label>UPN qo'shimchasi<input name="upn_suffix" spellcheck="false"><small class="muted">Bo'sh bo'lsa, AD domeni.</small></label>
       <label class="wide">Panel boshqaradigan OU lar, har qatorda bittadan<textarea name="managed_ous" rows="3" placeholder="OU=Xodimlar,DC=domain,DC=local" spellcheck="false"></textarea><small class="muted">Bo'sh bo'lsa, panel faqat ko'rish rejimida ishlaydi.</small></label>
     </div></fieldset>

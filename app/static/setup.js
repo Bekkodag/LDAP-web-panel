@@ -4,7 +4,7 @@ const openForm = $("open-form");
 const form = $("settings-form");
 const LISTS = ["dc_hosts", "managed_ous"];
 const NUMBERS = ["idle_minutes", "max_hours", "login_attempts", "api_rate"];
-const TEXTS = ["domain", "panel_host", "admin_group", "upn_suffix", "service_user"];
+const TEXTS = ["domain", "panel_host", "admin_group", "upn_suffix", "service_user", "viewer_group", "totp"];
 let token = null; // null bo'lsa, birinchi sozlash
 
 function setError(root, message) {

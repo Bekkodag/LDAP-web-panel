@@ -15,7 +15,7 @@ Sizning tizimlaringiz --HTTPS + API kalit--+
 - **Panel:** AD login bilan kirish, OU daraxti, qidiruv, user yaratish, disable va enable, jurnal
 - **API:** userlar, parollar, guruhlar va login tekshirish. Har bir tizimga alohida kalit, huquq, OU, IP va muddat beriladi
 
-> Samba AD test domenida sinalgan. Haqiqiy Windows Server DC da hali sinalmagan, shuning uchun alohida test OU bilan boshlang.
+> Avtomatik testlar Samba AD domenida ishlaydi. Windows Server DC da hozircha kam sinalgan, shuning uchun alohida test OU bilan boshlang.
 
 Panel DC ga 389-portda ulanadi, ulanishni Kerberos shifrlaydi (kamida 128 bit). DC ga sertifikat o'rnatish yoki uni restart qilish kerak emas.
 
@@ -56,7 +56,7 @@ To'liq rejimga o'tish: 1-bo'limni bajaring, keyin **Sozlamalar** da **Servis akk
 
 Skript to'rtta ish qiladi:
 
-1. `AD-Panel-Admins` guruhini yaratadi va `-AdminUser` dagi userni qo'shadi.
+1. `AD-Panel-Admins` (superadminlar) va `AD-Panel-Viewers` (kuzatuvchilar) guruhlarini yaratadi, `-AdminUser` va `-ViewerUser` dagi userlarni qo'shadi.
 2. `svc-adpanel` servis akkauntini yaratadi.
 3. Unga faqat `-ManagedOU` ichida user yaratish, parol o'rnatish va enable/disable huquqini beradi. O'chirish huquqi berilmaydi.
 4. `adpanel.keytab` faylini yaratadi. Akkaunt paroli tasodifiy, uni hech kim bilmaydi.
@@ -103,6 +103,27 @@ Sertifikat berilmasa, panel o'zi self-signed sertifikat yaratadi va brauzer ogoh
 3. Shu userni disable qiling: qayta kira olmasligi kerak.
 4. **Jurnal** da uchala amal ham turganini tekshiring.
 
+## Rollar va TOTP
+
+Panelga kim kirishini AD guruhlari belgilaydi, ichma-ich guruhlar ham hisobga olinadi. User o'z OU sida qoladi.
+
+| | Superadmin (`AD-Panel-Admins`) | Kuzatuvchi (`AD-Panel-Viewers`) |
+|---|---|---|
+| Daraxt, qidiruv, user ma'lumoti, jurnal | Ha | Ha |
+| User yaratish, disable, enable | Ha | Yo'q |
+| API ilovalari, kirish huquqi ro'yxati | Ha | Yo'q |
+
+Guruhdan chiqarilgan odam panelda ko'pi bilan bir daqiqa qoladi. Sozlamalar sahifasi rolga emas, master-parolga bog'liq.
+
+**TOTP** (telefondagi 6 xonali kod) ixtiyoriy. **Sozlamalar** da uni superadminlarga yoki hammaga majburiy qilish mumkin. Telefon yo'qolsa, boshqa superadmin **Kirish huquqi** da **TOTP ni tiklash** ni bosadi. Boshqa superadmin bo'lmasa, serverda: `docker compose exec panel python -m app.totp reset LOGIN`
+
+Eski versiyadan o'tganda kuzatuvchilar guruhini DC da qo'lda yarating, skriptni qayta ishlatish shart emas:
+
+```powershell
+New-ADGroup -Name "AD-Panel-Viewers" -GroupScope Global -Path "OU=Servis,DC=domain,DC=local"
+Add-ADGroupMember "AD-Panel-Viewers" -Members LOGIN
+```
+
 ## Kundalik ish
 
 | Amal | Qayerda |
@@ -113,7 +134,8 @@ Sertifikat berilmasa, panel o'zi self-signed sertifikat yaratadi va brauzer ogoh
 | User topish | Yuqoridagi qidiruv, butun domen bo'yicha |
 | Kim nima qilgani | **Jurnal** (oxirgi 200 ta) |
 | Boshqa tizimni ulash | **API**, **Yangi ilova** ([docs/API.md](docs/API.md)) |
-| Panelga odam qo'shish | AD da `AD-Panel-Admins` guruhiga qo'shing |
+| Panelga odam qo'shish | AD da `AD-Panel-Admins` yoki `AD-Panel-Viewers` guruhiga qo'shing. Ro'yxat: **Kirish huquqi** |
+| TOTP yoqish | **TOTP** tugmasi, har kim o'zi uchun |
 
 Daraxtda kulrang OU larni faqat ko'rish mumkin, ular sozlamalardagi OU lar ro'yxatiga kirmagan.
 
@@ -132,7 +154,8 @@ Sabab deyarli doim `docker compose logs panel` da ko'rinadi.
 | `Preauthentication failed` yoki "keytab mos emas" | Skript qayta ishlatilgan: yangi keytab ni **Sozlamalar** da yuklang |
 | `Cannot contact any KDC` | DC ga 88-port yopiq yoki DNS ishlamayapti |
 | "servis akkauntga bu OU da huquq berilmagan" | OU sozlamada bor, lekin skript unga huquq bermagan |
-| "guruhiga a'zo emassiz" | Userni `AD-Panel-Admins` ga qo'shing |
+| "kirish ruxsati yo'q" | Userni `AD-Panel-Admins` yoki `AD-Panel-Viewers` ga qo'shing |
+| TOTP kodi doim noto'g'ri | Telefon va server vaqtini tekshiring |
 
 ## Litsenziya
 

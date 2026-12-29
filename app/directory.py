@@ -275,13 +275,38 @@ class Connection:
         group = self.admin_group()
         return bool(group) and not user.disabled and self._member_of(dn, [group])
 
+    def role(self, dn: str) -> str | None:
+        """Panel roli: superadmin, viewer yoki None (kira olmaydi)."""
+        if self.is_panel_admin(dn):
+            return "superadmin"
+        group = None if self.s.read_only else self.viewer_group()
+        if group and not self.read(dn, ["userAccountControl"]).disabled and self._member_of(dn, [group]):
+            return "viewer"
+        return None
+
+    def panel_users(self) -> list[dict]:
+        """Panelga kira oladiganlar, ichma-ich guruhlar bilan."""
+        found: dict[str, dict] = {}
+        for role, group in (("viewer", self.viewer_group()), ("superadmin", self.admin_group())):
+            if group:
+                entries, _ = self.search(self.s.base_dn, ldap.SCOPE_SUBTREE,
+                                         f"(&{USERS}(memberOf:{IN_CHAIN}:={esc(group)}))", LIST_ATTRS)
+                found |= {e.guid: {**e.summary(), "guid": e.guid, "role": role} for e in entries}
+        return sorted(found.values(), key=lambda u: (u["role"], u["name"].lower()))
+
     def admin_group(self) -> str | None:
-        groups, _ = self.search(self.s.base_dn, ldap.SCOPE_SUBTREE,
-                                f"(&(objectClass=group)(sAMAccountName={esc(self.s.admin_group)}))", ["name"], limit=2)
-        if len(groups) != 1:
+        dn = self._group(self.s.admin_group)
+        if not dn:
             log.error("Admin guruhi topilmadi: %s", self.s.admin_group)
-            return None
-        return groups[0].dn
+        return dn
+
+    def viewer_group(self) -> str | None:
+        return self._group(self.s.viewer_group) if self.s.viewer_group else None
+
+    def _group(self, name: str) -> str | None:
+        groups, _ = self.search(self.s.base_dn, ldap.SCOPE_SUBTREE,
+                                f"(&(objectClass=group)(sAMAccountName={esc(name)}))", ["name"], limit=2)
+        return groups[0].dn if len(groups) == 1 else None
 
     def _member_of(self, dn: str, group_dns: list[str]) -> bool:
         flt = "(|" + "".join(f"(memberOf:{IN_CHAIN}:={esc(g)})" for g in group_dns) + ")"
@@ -431,11 +456,13 @@ class Connection:
         if g.kind != "group" or not self.managed(g.dn):
             return "Guruh panel boshqaradigan OU ichida emas."
         admin = self.admin_group()
+        viewer = self.viewer_group()
+        panel = [admin, viewer] if viewer else [admin]
         rid = int(g.sid.rsplit("-", 1)[1]) if g.sid else 0
-        if (not admin or norm_dn(g.dn) == norm_dn(admin) or rid < 1000 or g.int("adminCount")
+        if (not admin or norm_dn(g.dn) in map(norm_dn, panel) or rid < 1000 or g.int("adminCount")
                 or g.get("isCriticalSystemObject") == "TRUE"
-                or self._member_of(g.dn, [admin, *self._privileged_groups()])):
-            return "Bu guruh administrator huquqini beradi, uni faqat AD ning o'zida o'zgartiring."
+                or self._member_of(g.dn, [*panel, *self._privileged_groups()])):
+            return "Bu guruh administrator yoki panelga kirish huquqini beradi, uni faqat AD ning o'zida o'zgartiring."
         return None
 
     def set_member(self, group: Entry, user: Entry, member: bool) -> bool:

@@ -72,6 +72,7 @@ def test_create_lock_unlock(blank):
     ({"values": FULL | {"dc_hosts": ["yoq.test.local"]}}, "389-portiga ulanib bo'lmadi"),
     ({"values": FULL | {"panel_host": "boshqa.test.local"}}, "keytab 'panel.test.local' uchun"),
     ({"values": FULL | {"admin_group": "Yoq-Guruh"}}, "guruhi topilmadi"),
+    ({"values": FULL | {"viewer_group": "Yoq-Kuzatuvchi"}}, "guruhi topilmadi"),
     ({"values": FULL | {"managed_ous": ["OU=Yoq,DC=test,DC=local"]}}, "OU topilmadi")])
 def test_create_refused(blank, change, text):
     r = create(blank, **change)
@@ -214,3 +215,15 @@ def test_read_only_refused(blank, change, text):
     r = create_read_only(blank, **change)
     assert r.status_code == 400 and text in r.json()["error"], r.text
     assert core.state() == "setup"
+
+
+def test_old_vault_gets_totp_key(blank):
+    """v1.3 gacha saqlangan faylda TOTP kaliti yo'q: ochilganda qo'shiladi va keyin o'zgarmaydi."""
+    core.vault.save(MASTER, {"values": VALUES, "keytab": K64})
+    assert opened(blank).status_code == 200
+    key = core.totp.key
+    opened(blank)
+    assert blank.post("/api/setup/save", json={"values": FULL}).status_code == 200
+    core.settings = core.directory = None
+    core.totp.key = b""
+    assert opened(blank).status_code == 200 and core.totp.key == key

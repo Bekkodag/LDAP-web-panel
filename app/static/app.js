@@ -69,18 +69,31 @@ function showLogin(message) {
   $("app").hidden = true;
   $("login").hidden = false;
   $("login-form").reset();
+  askCode(false);
   setError($("login-form"), message);
+}
+
+function askCode(on) {
+  $("code-field").hidden = !on;
+  $("login-form").code.required = on;
 }
 
 function showApp(session) {
   me = session;
+  if (me.needs_totp) {
+    openTotp();
+    return;
+  }
+  const boss = me.role === "superadmin";
+  $("users-open").hidden = !boss || me.read_only;
+  $("settings-link").hidden = !boss;
   $("login").hidden = true;
   $("app").hidden = false;
   $("domain").textContent = me.domain;
-  $("who").textContent = me.display_name;
+  $("who").textContent = `${me.display_name}, ${boss ? "superadmin" : "kuzatuvchi"}`;
   $("upn").textContent = "@" + me.upn_suffix;
   $("read-only").hidden = !me.read_only;
-  $("apps-open").hidden = me.read_only;
+  $("apps-open").hidden = !boss || me.read_only;
   loadTree();
 }
 
@@ -90,11 +103,19 @@ $("login-form").addEventListener("submit", (event) => {
   setError(form, "");
   busy(form.querySelector("button"), async () => {
     try {
-      const session = await api("/api/login", { username: form.username.value, password: form.password.value });
+      const session = await api("/api/login", { username: form.username.value, password: form.password.value, code: form.code.value });
+      if (session.code_required) {
+        askCode(true);
+        form.code.focus();
+        return;
+      }
       form.reset();
+      askCode(false);
       showApp(session);
     } catch (error) {
-      form.password.value = "";
+      form.code.value = "";
+      if ($("code-field").hidden) form.password.value = "";
+      else form.code.focus();
       setError(form, error.message);
     }
   });
@@ -177,7 +198,7 @@ async function load() {
   const here = place;
   $("title").textContent = here.query ? `Qidiruv: ${here.query}` : here.name;
   $("path").textContent = here.query ? "Butun domen bo'yicha" : here.dn;
-  $("new-user").hidden = !here.managed;
+  $("new-user").hidden = !here.managed || me.role !== "superadmin";
   $("rows").replaceChildren();
   $("empty").textContent = "Yuklanmoqda…";
   $("empty").hidden = false;
@@ -245,7 +266,7 @@ async function openDetails(dn) {
   $("details-links").replaceChildren(...links);
 
   const button = $("toggle-user");
-  const allowed = item.kind === "user" && !item.blocked_reason;
+  const allowed = item.kind === "user" && !item.blocked_reason && me.role === "superadmin";
   button.hidden = !allowed;
   button.textContent = item.disabled ? "Yoqish (enable)" : "Disable qilish";
   button.className = item.disabled ? "primary" : "danger";
@@ -405,11 +426,37 @@ $("key-copy").addEventListener("click", async () => {
   }
 });
 
+// Belgilangan OU ichidagilar ham kiradi, shuning uchun ular alohida tanlanmaydi.
+function pickNode(item) {
+  const children = item.children.map(pickNode).filter(Boolean);
+  if (!item.managed && !children.length) return null;
+  const branch = el("ul", {}, ...children);
+  if (!item.managed) return el("li", {}, el("span", { className: "muted", textContent: item.name, title: item.dn }), branch);
+  const box = el("input", { type: "checkbox", value: item.dn });
+  box.addEventListener("change", () => {
+    branch.querySelectorAll("input").forEach((b) => { b.checked = b.disabled = box.checked; });
+  });
+  return el("li", {}, el("label", { className: "check", title: item.dn }, box, item.name), branch);
+}
+
+async function loadPicker() {
+  const list = $("app-ous");
+  list.replaceChildren(el("li", { className: "muted", textContent: "Yuklanmoqda…" }));
+  try {
+    const nodes = (await query("/api/tree", { system: true })).items.map(pickNode).filter(Boolean);
+    list.replaceChildren(...nodes);
+    if (!nodes.length) list.replaceChildren(el("li", { className: "muted", textContent: "Panel boshqaradigan OU yo'q. Uni Sozlamalar da qo'shing." }));
+  } catch (error) {
+    list.replaceChildren();
+    setError($("app-form"), error.message);
+  }
+}
+
 $("app-new").addEventListener("click", () => {
   const form = $("app-form");
   form.reset();
   setError(form, "");
-  form.ous.value = me.managed_ous.join("\n");
+  loadPicker();
   $("app-scopes").replaceChildren(...Object.entries(scopes).map(([name, text]) => el("label", { className: "check", title: name },
     el("input", { type: "checkbox", name: "scope", value: name, checked: name === "users:read" }), text)));
   $("app-create").showModal();
@@ -420,12 +467,14 @@ $("app-form").addEventListener("submit", (event) => {
   const form = event.target;
   const lines = (text, by) => text.split(by).map((v) => v.trim()).filter(Boolean);
   const chosen = [...form.querySelectorAll("[name=scope]:checked")].map((c) => c.value);
-  setError(form, chosen.length ? "" : "Kamida bitta huquq tanlang.");
-  if (!chosen.length) return;
+  const ous = [...$("app-ous").querySelectorAll("input:checked:not(:disabled)")].map((c) => c.value);
+  const missing = !chosen.length ? "Kamida bitta huquq tanlang." : !ous.length ? "Kamida bitta OU ni belgilang." : "";
+  setError(form, missing);
+  if (missing) return;
   busy(form.querySelector(".actions .primary"), async () => {
     try {
       const made = await api("/api/apps", {
-        name: form.elements.name.value, scopes: chosen, ous: lines(form.ous.value, "\n"),
+        name: form.elements.name.value, scopes: chosen, ous,
         networks: lines(form.networks.value, ","), expires_days: form.expires.value ? Number(form.expires.value) : null,
       });
       $("app-create").close();
@@ -457,6 +506,127 @@ function askApp(a, action) {
   });
   $("confirm").showModal();
 }
+
+// --- Panelga kira oladiganlar ---
+
+async function loadUsers() {
+  const data = await api("/api/panel-users");
+  $("users-help").textContent = `Ro'yxat AD guruhlaridan olinadi: ${data.admin_group} a'zolari superadmin` +
+    (data.viewer_group ? `, ${data.viewer_group} a'zolari kuzatuvchi.` : ".") + " Odam qo'shish yoki chiqarish uchun AD da guruhni o'zgartiring.";
+  $("users-rows").replaceChildren(...data.items.map((u) => {
+    const actions = el("td");
+    if (u.totp && u.login !== me.username) {
+      const reset = el("button", { textContent: "TOTP ni tiklash" });
+      reset.onclick = () => askTotpReset(u);
+      actions.append(reset);
+    }
+    return el("tr", {}, el("td", { textContent: u.name }), el("td", { textContent: u.login }),
+      el("td", { textContent: u.role === "superadmin" ? "Superadmin" : "Kuzatuvchi" }), el("td", {}, status(u)),
+      el("td", { textContent: u.totp ? "Yoqilgan" : "Yo'q" }), actions);
+  }));
+}
+
+function askTotpReset(user) {
+  const yes = $("confirm-yes");
+  $("confirm-title").textContent = "TOTP tiklansinmi?";
+  $("confirm-text").textContent = `${user.name} keyingi safar faqat parol bilan kiradi va TOTP ni qaytadan yoqishi mumkin.`;
+  yes.textContent = "Tiklash";
+  yes.className = "danger";
+  yes.onclick = () => busy(yes, async () => {
+    setError($("users"), "");
+    try {
+      await api("/api/panel-users/totp-reset", { dn: user.dn });
+      await loadUsers();
+    } catch (error) {
+      setError($("users"), error.message);
+    }
+    $("confirm").close();
+  });
+  $("confirm").showModal();
+}
+
+$("users-open").addEventListener("click", async () => {
+  setError($("users"), "");
+  try {
+    await loadUsers();
+    $("users").showModal();
+  } catch (error) {
+    notice(error.message, true);
+  }
+});
+
+// --- TOTP ---
+
+function drawQr(rows) {
+  const canvas = $("totp-qr");
+  const cell = 6;
+  const quiet = 4;
+  canvas.width = canvas.height = (rows.length + 2 * quiet) * cell;
+  const pen = canvas.getContext("2d");
+  pen.fillStyle = "#fff";
+  pen.fillRect(0, 0, canvas.width, canvas.height);
+  pen.fillStyle = "#000";
+  rows.forEach((row, y) => [...row].forEach((bit, x) => {
+    if (bit === "1") pen.fillRect((x + quiet) * cell, (y + quiet) * cell, cell, cell);
+  }));
+}
+
+async function openTotp() {
+  const form = $("totp-form");
+  const forced = me.needs_totp;
+  const on = me.totp_enabled;
+  form.reset();
+  setError(form, "");
+  $("totp-title").textContent = on ? "TOTP yoqilgan" : "TOTP ni yoqish";
+  $("totp-text").textContent = !on
+    ? (forced ? "Panelga kirish uchun TOTP majburiy. " : "") + "Google Authenticator yoki shunga o'xshash ilovada QR kodni skaner qiling, keyin undagi kodni kiriting."
+    : me.totp_required ? "Sozlamalarda TOTP majburiy qilingan, uni o'chirib bo'lmaydi."
+      : "Har kirishda paroldan keyin kod so'raladi. O'chirish uchun hozirgi kodni kiriting.";
+  $("totp-new").hidden = on;
+  form.querySelector("label").hidden = form.code.disabled = on && me.totp_required;
+  $("totp-submit").hidden = on && me.totp_required;
+  $("totp-submit").textContent = on ? "TOTP ni o'chirish" : "Yoqish";
+  $("totp-submit").className = on ? "danger" : "primary";
+  $("totp-close").hidden = forced;
+  $("totp-logout").hidden = !forced;
+  try {
+    if (!on) {
+      const data = await api("/api/totp/start", {});
+      drawQr(data.qr);
+      $("totp-secret").textContent = data.secret.match(/.{1,4}/g).join(" ");
+    }
+    if (!$("totp").open) $("totp").showModal();
+  } catch (error) {
+    if (forced) showLogin(error.message);
+    else notice(error.message, true);
+  }
+}
+
+$("totp-open").addEventListener("click", openTotp);
+$("totp").addEventListener("cancel", (event) => { if (me && me.needs_totp) event.preventDefault(); });
+$("totp").addEventListener("close", () => {
+  $("totp-secret").textContent = "";
+  $("totp-qr").width = 0;
+});
+$("totp-logout").addEventListener("click", () => $("logout").click());
+$("totp-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const form = event.target;
+  setError(form, "");
+  busy($("totp-submit"), async () => {
+    const forced = me.needs_totp;
+    const on = me.totp_enabled;
+    try {
+      me = await api(on ? "/api/totp/disable" : "/api/totp/enable", { code: form.code.value });
+      $("totp").close();
+      if (forced) showApp(me);
+      notice(on ? "TOTP o'chirildi." : "TOTP yoqildi. Keyingi kirishda paroldan keyin kod so'raladi.");
+    } catch (error) {
+      form.code.value = "";
+      setError(form, error.message);
+    }
+  });
+});
 
 document.querySelectorAll("[data-close]").forEach((button) =>
   button.addEventListener("click", () => button.closest("dialog").close()));

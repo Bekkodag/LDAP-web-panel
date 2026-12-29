@@ -10,6 +10,11 @@ class Session:
     username: str
     display_name: str
     dn: str
+    guid: str = ""
+    role: str = "viewer"
+    needs_totp: bool = False  # TOTP majburiy, lekin hali yoqilmagan: faqat yoqish sahifasi ochiladi
+    new_secret: bytes = field(default=b"", repr=False)
+    role_checked: float = field(default_factory=time.monotonic)
     csrf: str = field(default_factory=lambda: secrets.token_urlsafe(32))
     created: float = field(default_factory=time.monotonic)
     last_seen: float = field(default_factory=time.monotonic)
@@ -47,6 +52,10 @@ class Sessions:
                 return None
             session.last_seen = time.monotonic()
             return session
+
+    def drop_user(self, guid: str) -> None:
+        with self._lock:
+            self._items = {k: s for k, s in self._items.items() if s.guid != guid}
 
     def drop(self, token: str | None) -> None:
         with self._lock:

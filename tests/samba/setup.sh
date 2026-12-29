@@ -32,8 +32,10 @@ user nested OU=IT,OU=Xodimlar Nested Admin
 user domadm OU=IT,OU=Xodimlar Domen Admini
 user ali    OU=Buxgalteriya,OU=Xodimlar Ali Valiyev
 user chet   OU=Boshqa Chet User
+user kuzat OU=Boshqa Kuzat Uvchi
 user svc-adpanel OU=Servis Panel Servis
 tool group add AD-Panel-Admins "${db[@]}"
+tool group add AD-Panel-Viewers "${db[@]}"
 tool group add IT-Bolim "${db[@]}"
 tool group add ichki-admin "${db[@]}"
 # OU ichidagi guruhlar: oddiy, uning ustidagi, va admin huquqi beradigan ikkitasi
@@ -42,6 +44,7 @@ for group in VPN Masofaviy Yashirin-Admin Yashirin-Panel; do
 done
 tool group addmembers AD-Panel-Admins bek,IT-Bolim,Yashirin-Panel "${db[@]}"
 tool group addmembers IT-Bolim nested "${db[@]}"
+tool group addmembers AD-Panel-Viewers kuzat "${db[@]}"
 tool group addmembers ichki-admin domadm "${db[@]}"
 tool group addmembers "Domain Admins" ichki-admin,Yashirin-Admin "${db[@]}"
 tool group addmembers Masofaviy VPN "${db[@]}"

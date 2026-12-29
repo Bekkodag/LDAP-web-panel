@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Panel uchun AD ni tayyorlaydi: admin guruhi, servis akkaunt, OU huquqlari va keytab.
+  Panel uchun AD ni tayyorlaydi: superadmin va kuzatuvchi guruhlari, servis akkaunt, OU huquqlari va keytab.
 .DESCRIPTION
   DC da, Domain Admin sifatida bir marta ishga tushiriladi. Mavjud userlarga tegmaydi.
   Qayta ishga tushirilsa, servis akkaunt paroli yangilanadi va eski keytab ishlamay qoladi.
@@ -15,8 +15,10 @@ param(
     [Parameter(Mandatory)] [string[]] $ManagedOU,
     [Parameter(Mandatory)] [string]   $ServiceOU,
     [string[]] $AdminUser = @(),
+    [string[]] $ViewerUser = @(),
     [switch] $EnableApi,
     [string] $GroupName   = 'AD-Panel-Admins',
+    [string] $ViewerGroup = 'AD-Panel-Viewers',
     [string] $AccountName = 'svc-adpanel',
     [string] $KeytabPath  = "$PWD\adpanel.keytab"
 )
@@ -41,12 +43,17 @@ foreach ($ou in $ManagedOU) {
     }
 }
 
-Write-Host "1/4 Admin guruhi: $GroupName"
+Write-Host "1/4 Guruhlar: $GroupName, $ViewerGroup"
 if (-not (Get-ADGroup -Filter "SamAccountName -eq '$GroupName'")) {
     New-ADGroup -Name $GroupName -SamAccountName $GroupName -GroupScope Global -Path $ServiceOU `
-        -Description 'AD web-paneliga kira oladiganlar'
+        -Description 'AD web-panel superadminlari'
+}
+if (-not (Get-ADGroup -Filter "SamAccountName -eq '$ViewerGroup'")) {
+    New-ADGroup -Name $ViewerGroup -SamAccountName $ViewerGroup -GroupScope Global -Path $ServiceOU `
+        -Description 'AD web-panel kuzatuvchilari (faqat ko''rish)'
 }
 if ($AdminUser) { Add-ADGroupMember -Identity $GroupName -Members $AdminUser }
+if ($ViewerUser) { Add-ADGroupMember -Identity $ViewerGroup -Members $ViewerUser }
 
 Write-Host "2/4 Servis akkaunt: $AccountName"
 if (-not (Get-ADUser -Filter "SamAccountName -eq '$AccountName'")) {

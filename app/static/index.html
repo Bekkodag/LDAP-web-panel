@@ -14,6 +14,7 @@
     <p class="muted">Domen login va parolingiz bilan kiring.</p>
     <label>Login<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus></label>
     <label>Parol<input name="password" type="password" autocomplete="current-password" required></label>
+    <label id="code-field" hidden>TOTP kodi<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456"></label>
     <p class="error" role="alert" hidden></p>
     <button class="primary">Kirish</button>
     <a href="/setup">Sozlamalar</a>
@@ -27,10 +28,12 @@
       <input id="search" type="search" placeholder="Ism, login yoki email" aria-label="Qidiruv" minlength="2">
       <button>Qidirish</button>
     </form>
+    <button id="users-open">Kirish huquqi</button>
     <button id="apps-open">API</button>
     <button id="audit-open">Jurnal</button>
-    <a href="/setup" class="button">Sozlamalar</a>
+    <a href="/setup" id="settings-link" class="button">Sozlamalar</a>
     <span id="read-only" class="badge" hidden>Sinov rejimi: faqat ko'rish</span>
+    <button id="totp-open">TOTP</button>
     <span id="who" class="muted"></span>
     <button id="logout">Chiqish</button>
   </header>
@@ -113,12 +116,37 @@
     <div class="grid">
       <label class="wide">Nomi<input name="name" minlength="2" maxlength="60" placeholder="Masalan: HR tizimi" required></label>
       <fieldset class="wide"><legend>Huquqlari</legend><div id="app-scopes"></div></fieldset>
-      <label class="wide">OU lar, har qatorda bittadan<textarea name="ous" rows="3" spellcheck="false" required></textarea><small class="muted">Ilova faqat shu OU lar ichidagi user va guruhlarni ko'radi.</small></label>
+      <fieldset class="wide"><legend>OU lar</legend><ul id="app-ous" class="tree pick"></ul><small class="muted">Ilova faqat belgilangan OU lar va ularning ichidagi user va guruhlarni ko'radi. Kulrang OU larni panel boshqarmaydi, ularni belgilab bo'lmaydi.</small></fieldset>
       <label>Ruxsat etilgan IP lar<input name="networks" placeholder="10.0.0.5, 10.0.1.0/24"><small class="muted">Bo'sh bo'lsa, har qanday IP.</small></label>
       <label>Muddati, kun<input name="expires" type="number" min="1" max="3650" value="365"><small class="muted">Bo'sh bo'lsa, muddatsiz.</small></label>
     </div>
     <p class="error" role="alert" hidden></p>
     <div class="actions"><button type="button" data-close>Bekor qilish</button><button class="primary">Kalit yaratish</button></div>
+  </form>
+</dialog>
+
+<dialog id="users" class="wide-dialog" aria-labelledby="users-title">
+  <div class="dialog-head"><h2 id="users-title">Panelga kira oladiganlar</h2><button data-close aria-label="Yopish">✕</button></div>
+  <p id="users-help" class="muted"></p>
+  <p class="error" role="alert" hidden></p>
+  <div class="scroll"><table>
+    <thead><tr><th>Nomi</th><th>Login</th><th>Roli</th><th>Holati</th><th>TOTP</th><th></th></tr></thead>
+    <tbody id="users-rows"></tbody>
+  </table></div>
+</dialog>
+
+<dialog id="totp" aria-labelledby="totp-title">
+  <form id="totp-form" autocomplete="off">
+    <div class="dialog-head"><h2 id="totp-title"></h2><button type="button" id="totp-close" data-close aria-label="Yopish">✕</button></div>
+    <p id="totp-text"></p>
+    <div id="totp-new">
+      <canvas id="totp-qr" role="img" aria-label="TOTP QR kodi"></canvas>
+      <p class="muted">QR kod o'qilmasa, ilovaga shu kalitni qo'lda kiriting:</p>
+      <p><code id="totp-secret"></code></p>
+    </div>
+    <label>Ilovadagi 6 xonali kod<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required></label>
+    <p class="error" role="alert" hidden></p>
+    <div class="actions"><button type="button" id="totp-logout">Chiqish</button><button class="primary" id="totp-submit"></button></div>
   </form>
 </dialog>
 

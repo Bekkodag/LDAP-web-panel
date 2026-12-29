@@ -31,6 +31,8 @@ class Values(BaseModel):
     dc_hosts: list[str] = Field(max_length=20)
     panel_host: str = Field(max_length=253)
     admin_group: str = Field(max_length=256)
+    viewer_group: str = Field("AD-Panel-Viewers", max_length=256)
+    totp: Literal["optional", "admins", "all"] = "optional"
     managed_ous: list[str] = Field(max_length=100)
     upn_suffix: str = Field(max_length=253)
     idle_minutes: int = Field(ge=1, le=1440)
@@ -86,7 +88,7 @@ def read_keytab(text: str) -> bytes:
     return data
 
 
-def store(password: str, values: dict, keytab: bytes, service_password: str, force: bool) -> None:
+def store(password: str, values: dict, keytab: bytes, service_password: str, force: bool, data_key: str) -> None:
     """Tanlangan usulga tegishli sirgina saqlanadi, ikkinchisi o'chiriladi."""
     config.build(values, "")
     if values["auth"] == "password":
@@ -99,9 +101,10 @@ def store(password: str, values: dict, keytab: bytes, service_password: str, for
             raise PanelError("Keytab faylini tanlang.")
     if not force and (error := check.run(values, keytab, service_password)):
         raise PanelError(f"AD bilan tekshiruv o'tmadi. {error}", 400, "directory_error")
-    core.vault.save(password, {"values": values, "keytab": base64.b64encode(keytab).decode(),
-                               "password": service_password})
-    core.activate(values, keytab, service_password)
+    content = {"values": values, "keytab": base64.b64encode(keytab).decode(), "password": service_password,
+               "data_key": data_key}
+    core.vault.save(password, content)
+    core.activate_content(content)
 
 
 @router.get("/state")
@@ -120,7 +123,8 @@ def create(body: Create, request: Request):
             raise PanelError("Sozlash kodi noto'g'ri. U server logida yozilgan.", 403)
         core.limiter.forget("source", source)
         store(strong(body.master_password), body.values.model_dump(), read_keytab(body.keytab) if body.keytab else b"",
-              body.service_password or "", body.force)
+              body.service_password or "", body.force, core.new_data_key())
+        core.totp.clear()  # eski TOTP sirlari oldingi kalit bilan shifrlangan, ularni ochib bo'lmaydi
     core.audit.write("sozlash", "birinchi sozlash", "", "ok", ip)
     return {"state": core.state()}
 
@@ -134,13 +138,13 @@ def open_settings(body: Open, request: Request):
         if before == "setup":
             raise PanelError("Panel hali sozlanmagan.", 409, "conflict")
         try:
-            content = core.vault.load(body.master_password)
+            content = core.open_vault(body.master_password)
         except WrongPassword:
             core.audit.write("sozlash", "sozlamalarni ochish", "", "rad etildi", ip, "master-parol noto'g'ri")
             raise PanelError("Master-parol noto'g'ri.", 403) from None
         core.limiter.forget("source", source)
         if before == "locked":
-            core.activate(content["values"], base64.b64decode(content["keytab"]), content.get("password", ""))
+            core.activate_content(content)
         _edit.update(token=secrets.token_urlsafe(32), until=time.monotonic() + EDIT_SECONDS, password=body.master_password)
         token = _edit["token"]
     core.audit.write("sozlash", "qulfdan ochish" if before == "locked" else "sozlamalarni ochish", "", "ok", ip)
@@ -155,12 +159,12 @@ def save(body: Save, request: Request):
             _edit.update(token="", password="")
         if not _edit["token"] or not secrets.compare_digest(given, _edit["token"].encode()):
             raise PanelError("Tahrirlash vaqti tugagan. Master-parolni qayta kiriting.", 401, "unauthorized")
-        old = core.vault.load(_edit["password"])
+        old = core.open_vault(_edit["password"])
         password = strong(body.new_master_password) if body.new_master_password else _edit["password"]
         values = body.values.model_dump()
         keytab = read_keytab(body.keytab) if body.keytab else base64.b64decode(old["keytab"])
         service_password = body.service_password or old.get("password", "")
-        store(password, values, keytab, service_password, body.force)
+        store(password, values, keytab, service_password, body.force, old["data_key"])
         _edit.update(token="", password="")
     changed = sorted(k for k in values if values[k] != old["values"].get(k))
     changed += ["keytab"] * bool(body.keytab) + ["AD paroli"] * bool(body.service_password) + ["master-parol"] * bool(body.new_master_password)

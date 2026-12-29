@@ -15,6 +15,7 @@ from .audit import Audit
 from .directory import Connection, Directory, Entry
 from .errors import PanelError
 from .sessions import LoginLimiter, RateLimiter, Sessions
+from .totp import Totp
 from .vault import Vault, WrongPassword
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -27,6 +28,7 @@ os.makedirs(DATA_DIR, exist_ok=True)
 vault = Vault(f"{DATA_DIR}/settings.enc")
 audit = Audit(f"{DATA_DIR}/audit.log")
 apps = Apps(f"{DATA_DIR}/apps.db")
+totp = Totp(f"{DATA_DIR}/totp.db")
 sessions = Sessions(30 * 60, 8 * 3600)
 limiter = LoginLimiter(4)
 api_rate = RateLimiter(300)
@@ -41,6 +43,24 @@ _runtime: str | None = None
 def state() -> str:
     """setup: hali sozlanmagan, locked: master-parol kerak, ready: ishlayapti."""
     return "ready" if settings else "locked" if vault.exists() else "setup"
+
+
+def open_vault(password: str) -> dict:
+    """Shifrlangan sozlamalar. TOTP kaliti yo'q eski faylga (v1.3 va oldingi) kalit qo'shiladi."""
+    content = vault.load(password)
+    if "data_key" not in content:
+        content["data_key"] = new_data_key()
+        vault.save(password, content)
+    return content
+
+
+def new_data_key() -> str:
+    return base64.b64encode(secrets.token_bytes(32)).decode()
+
+
+def activate_content(content: dict) -> None:
+    activate(content["values"], base64.b64decode(content["keytab"]), content.get("password", ""))
+    totp.key = base64.b64decode(content["data_key"])
 
 
 def activate(values: dict, keytab: bytes, password: str = "") -> None:
@@ -69,8 +89,8 @@ def start() -> None:
     elif os.path.isfile(MASTER_FILE):
         try:
             with open(MASTER_FILE, encoding="utf-8") as f:
-                content = vault.load(f.read().rstrip("\r\n"))
-            activate(content["values"], base64.b64decode(content["keytab"]), content.get("password", ""))
+                content = open_vault(f.read().rstrip("\r\n"))
+            activate_content(content)
             log.info("Sozlamalar master-password fayli bilan ochildi")
         except (WrongPassword, OSError, PanelError) as exc:
             log.error("master-password fayli bilan ochilmadi (%s). Brauzerda /setup ni oching.", type(exc).__name__)

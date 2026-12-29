@@ -74,6 +74,9 @@ def probe(values: dict, keytab: bytes, password: str = "") -> None:
                 raise PanelError(f"Panel manzili to'g'ri, lekin AD bergan ticket keytab bilan ochilmadi: {exc}") from None
             if not ad.admin_group():
                 raise PanelError(f"AD da '{settings.admin_group}' guruhi topilmadi.")
+            custom = settings.viewer_group and settings.viewer_group != config.DEFAULTS["viewer_group"]
+            if custom and not ad.viewer_group():  # odatdagi guruh keyin yaratilsa ham bo'ladi
+                raise PanelError(f"AD da '{settings.viewer_group}' guruhi topilmadi.")
             for ou in settings.managed_ous:
                 try:
                     ad.read(ou, ["objectClass"])

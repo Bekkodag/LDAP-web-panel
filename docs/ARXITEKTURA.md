@@ -16,6 +16,7 @@ Boshqa tizimlar --HTTPS + API kalit-->               --LDAP 389, Kerberos bilan 
 | `app/kerberos.py` | User parolini Kerberos orqali tekshiradi |
 | `app/directory.py` | AD bilan ishlash: daraxt, qidiruv, yaratish, disable, ruxsatlar |
 | `app/sessions.py` | Sessiyalar va login urinishlari cheklovi |
+| `app/totp.py` | Ikkinchi bosqich kodi (TOTP), sirlar shifrlangan |
 | `app/audit.py` | Audit log |
 | `app/main.py` | Panel uchun HTTP so'rovlar, ilovalarni boshqarish |
 | `app/api.py` | Dasturchilar uchun REST API, `/api/v1` |
@@ -33,7 +34,7 @@ Uch holat bor: sozlanmagan (server logidagi kod kerak), qulflangan (master-parol
 
 **Sinov rejimi.** Keytab o'rniga oddiy AD akkaunt va parol bilan ham ulanish mumkin. Keytab bo'lmagani uchun panel boshqa userning ticketini tekshira olmaydi, shu sabab unga faqat sozlamadagi akkaunt kiradi. Boshqariladigan OU lar ro'yxati bo'sh bo'ladi va har qanday o'zgartirish rad etiladi.
 
-**Kirish.** Panel userni AD dan topadi va parolini Kerberos orqali tekshiradi. Parol DC ga yuborilmaydi. Olingan ticket panelning o'z keytab'i bilan ochiladi, shuning uchun soxta KDC panelni alday olmaydi. Keyin `AD-Panel-Admins` a'zoligi tekshiriladi, guruh ichidagi guruhlar ham hisobga olinadi.
+**Kirish.** Panel userni AD dan topadi va parolini Kerberos orqali tekshiradi. Parol DC ga yuborilmaydi. Olingan ticket panelning o'z keytab'i bilan ochiladi, shuning uchun soxta KDC panelni alday olmaydi. Keyin `AD-Panel-Admins` yoki `AD-Panel-Viewers` a'zoligi tekshiriladi, guruh ichidagi guruhlar ham hisobga olinadi.
 
 **AD amallari.** Hamma o'qish va yozish `svc-adpanel` nomidan bajariladi. DC loglarida ham shu akkaunt ko'rinadi, amalni qaysi odam qilgani panelning audit logida turadi.
 
@@ -48,7 +49,8 @@ Uch holat bor: sozlanmagan (server logidagi kod kerak), qulflangan (master-parol
 - Shifrlash 128 bitdan past bo'lsa, panel AD bilan ishlamaydi.
 - Yozish faqat sozlamadagi OU lar ichida. Buni panel ham, AD huquqlari ham cheklaydi.
 - Tizim akkauntlari (`krbtgt`, Administrator), administratorlar, servis akkaunt va o'z akkauntingiz o'zgartirilmaydi.
-- Har bir o'zgartirishda guruh a'zoligi qayta tekshiriladi.
+- Har bir o'zgartirishda superadmin guruhi a'zoligi qayta tekshiriladi, ko'rishda esa rol har daqiqada AD dan yangilanadi.
+- TOTP kodi faqat parol to'g'ri bo'lgach so'raladi, bir marta o'tadi va 15 daqiqada 5 xatodan keyin yopiladi. Sirlar AES-256-GCM bilan shifrlangan, kaliti `settings.enc` ichida.
 - Audit logga avval "boshlandi", keyin natija yoziladi. Logga yozib bo'lmasa, amal bajarilmaydi. Parollar yozilmaydi.
 - 15 daqiqada bitta login uchun 4 ta urinish. Buni AD dagi lockout chegarasidan kichik qilib qo'ying.
 - API kaliti 256 bit tasodifiy, faqat SHA-256 xeshi saqlanadi. Almashtirilgan yoki o'chirilgan kalit shu zahoti ishlamay qoladi.
