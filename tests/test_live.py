@@ -66,21 +66,22 @@ def test_limiter():
 
 def test_needs_session_and_csrf(client):
     anon = TestClient(main.app, base_url="https://testserver")
-    for path in ("/api/me", "/api/tree?dn=x", "/api/objects?dn=x", "/api/search?q=abc", "/api/audit", "/api/object?dn=x"):
+    for path in ("/api/me", "/api/tree", "/api/objects?dn=x", "/api/search?q=abc", "/api/audit", "/api/object?dn=x"):
         assert anon.get(path).status_code == 401
     del client.headers["X-CSRF-Token"]
     assert client.post("/api/users/disable", json={"dn": f"CN=Oddiy User,{IT}"}).status_code == 403
 
 
 def test_tree(client):
-    names = {i["name"]: i for i in client.get("/api/tree", params={"dn": B}).json()}
+    names = {i["name"]: i for i in client.get("/api/tree").json()["items"]}
     assert names["Xodimlar"]["managed"] and not names["Boshqa"]["managed"] and "System" not in names
-    names = [i["name"] for i in client.get("/api/tree", params={"dn": f"OU=Xodimlar,{B}"}).json()]
-    assert names == ["Buxgalteriya", "IT"]
+    assert [i["name"] for i in names["Xodimlar"]["children"]] == ["Buxgalteriya", "IT"]
+    full = {i["name"]: i for i in client.get("/api/tree", params={"system": True}).json()["items"]}
+    assert set(names) < set(full) and "Policies" in [i["name"] for i in full["System"]["children"]]
     items = client.get("/api/objects", params={"dn": IT}).json()["items"]
     assert "bek" in [i["login"] for i in items]
-    assert client.get("/api/tree", params={"dn": "DC=boshqa,DC=local"}).status_code == 400
-    assert client.get("/api/tree", params={"dn": f"OU=yoq,{B}"}).status_code == 404
+    assert client.get("/api/objects", params={"dn": "DC=boshqa,DC=local"}).status_code == 400
+    assert client.get("/api/objects", params={"dn": f"OU=yoq,{B}"}).status_code == 404
 
 
 def test_search_and_details(client):

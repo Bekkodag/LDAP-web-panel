@@ -44,6 +44,8 @@ You need a Linux server with Docker Compose that can reach the DC on ports 53, 8
 
 Settings and the keytab are stored encrypted: Argon2id derives a key from the master password, AES-256-GCM encrypts with it. The master password is not stored and cannot be recovered. After a restart the panel and the API stay locked until someone enters it at `/setup`. To unlock automatically, put it in `secrets/master-password` (owner `10001`, mode `400`); anyone with full access to the server can then decrypt the settings too.
 
+To look around without preparing AD, choose the AD login and password option on the setup page. The panel then runs read-only with any domain account: only that account can sign in, nothing in AD is changed, and the API is off.
+
 The keytab is as sensitive as a password. Never commit or email it.
 
 ## Use the API

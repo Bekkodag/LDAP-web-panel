@@ -79,10 +79,9 @@ function showApp(session) {
   $("domain").textContent = me.domain;
   $("who").textContent = me.display_name;
   $("upn").textContent = "@" + me.upn_suffix;
-  const root = treeNode({ dn: me.base_dn, name: me.domain, managed: false, kind: "domain" });
-  $("tree").replaceChildren(root);
-  root.expand();
-  root.select();
+  $("read-only").hidden = !me.read_only;
+  $("apps-open").hidden = me.read_only;
+  loadTree();
 }
 
 $("login-form").addEventListener("submit", (event) => {
@@ -109,29 +108,17 @@ $("logout").addEventListener("click", async () => {
 // --- Daraxt ---
 
 function treeNode(item) {
-  const branch = el("ul", { hidden: true });
-  const twist = el("button", { className: "twist", textContent: "▸", ariaLabel: `${item.name}: ochish`, ariaExpanded: "false" });
+  const branch = el("ul", { hidden: true }, ...item.children.map(treeNode));
+  const twist = el("button", { className: "twist", textContent: item.children.length ? "▸" : "", ariaLabel: `${item.name}: ochish`, ariaExpanded: "false" });
   const name = el("button", { className: "name" + (item.managed || item.kind === "domain" ? "" : " plain"), textContent: item.name, title: item.dn });
   const node = el("li", {}, el("div", { className: "node" }, twist, name), branch);
-  let loaded = false;
+  if (!item.children.length) twist.tabIndex = -1;
 
-  node.expand = async () => {
-    if (!loaded) {
-      try {
-        const children = await query("/api/tree", { dn: item.dn });
-        loaded = true;
-        branch.replaceChildren(...children.map(treeNode));
-        if (!children.length) twist.textContent = "";
-      } catch (error) {
-        notice(error.message, true);
-        return;
-      }
-    }
-    if (branch.children.length) {
-      branch.hidden = false;
-      twist.textContent = "▾";
-      twist.ariaExpanded = "true";
-    }
+  node.toggle = (open) => {
+    if (!item.children.length) return;
+    branch.hidden = !open;
+    twist.textContent = open ? "▾" : "▸";
+    twist.ariaExpanded = String(open);
   };
   node.select = () => {
     document.querySelectorAll(".tree [aria-current]").forEach((b) => b.removeAttribute("aria-current"));
@@ -140,15 +127,35 @@ function treeNode(item) {
     notice("");
     load();
   };
-  twist.addEventListener("click", () => {
-    if (branch.hidden) return node.expand();
-    branch.hidden = true;
-    twist.textContent = "▸";
-    twist.ariaExpanded = "false";
-  });
-  name.addEventListener("click", () => { node.select(); node.expand(); });
+  twist.addEventListener("click", () => node.toggle(branch.hidden));
+  name.addEventListener("click", () => { node.select(); node.toggle(true); });
   return node;
 }
+
+async function loadTree() {
+  const system = $("tree-system").checked;
+  $("tree").replaceChildren(el("li", { className: "muted", textContent: "Yuklanmoqda…" }));
+  const root = { dn: me.base_dn, name: me.domain, managed: false, kind: "domain", children: [] };
+  let problem = "";
+  try {
+    const data = await query("/api/tree", { system });
+    root.children = data.items;
+    if (data.truncated) problem = "Daraxt juda katta, bir qismi ko'rsatilmadi.";
+  } catch (error) {
+    problem = error.message;
+  }
+  if (!me) return;
+  const node = treeNode(root);
+  $("tree").replaceChildren(node);
+  node.toggle(true);
+  node.select();
+  if (problem) notice(problem, true);
+}
+
+const toggleAll = (open) => document.querySelectorAll("#tree li").forEach((node) => node.toggle && node.toggle(open));
+$("tree-open").addEventListener("click", () => toggleAll(true));
+$("tree-close").addEventListener("click", () => { toggleAll(false); $("tree").firstElementChild.toggle(true); });
+$("tree-system").addEventListener("change", loadTree);
 
 // --- Ro'yxat ---
 

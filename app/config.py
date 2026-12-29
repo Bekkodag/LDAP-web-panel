@@ -1,7 +1,7 @@
 """Sozlamalar modeli. Qiymatlar panelning /setup sahifasida kiritiladi va shifrlangan holda saqlanadi (vault.py)."""
 import ipaddress
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import ldap.dn
 
@@ -11,7 +11,7 @@ HOST_RE = re.compile(r"(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0
 
 # /setup sahifasidagi maydonlar va ularning boshlang'ich qiymatlari
 DEFAULTS = {
-    "domain": "", "dc_hosts": [], "panel_host": "", "admin_group": "AD-Panel-Admins", "managed_ous": [],
+    "auth": "keytab", "service_user": "", "domain": "", "dc_hosts": [], "panel_host": "", "admin_group": "AD-Panel-Admins", "managed_ous": [],
     "upn_suffix": "", "idle_minutes": 30, "max_hours": 8, "login_attempts": 4, "api_rate": 300,
 }
 
@@ -21,6 +21,7 @@ class Settings:
     realm: str
     dc_hosts: tuple[str, ...]
     base_dn: str
+    panel_host: str
     service_principal: str
     keytab: str
     admin_group: str
@@ -30,6 +31,10 @@ class Settings:
     max_hours: int
     login_attempts: int
     api_rate: int
+    # Sinov rejimi: keytab o'rniga oddiy AD akkaunt. Panel faqat ko'rsatadi, hech narsani o'zgartirmaydi.
+    read_only: bool = False
+    service_user: str = ""
+    service_password: str = field(default="", repr=False)
 
 
 def _host(label: str, value: str) -> str:
@@ -45,7 +50,7 @@ def _host(label: str, value: str) -> str:
     return value
 
 
-def build(values: dict, keytab: str) -> Settings:
+def build(values: dict, keytab: str, password: str = "") -> Settings:
     values = DEFAULTS | values
     domain = _host("AD domeni", values["domain"])
     hosts = tuple(_host("DC nomlari", h) for h in values["dc_hosts"] if h.strip())
@@ -56,13 +61,21 @@ def build(values: dict, keytab: str) -> Settings:
     for ou in managed:
         if not ldap.dn.is_dn(ou) or not ou.lower().endswith("," + base_dn.lower()):
             raise PanelError(f"OU lar: '{ou}' {base_dn} ichidagi OU emas.")
+    read_only = values["auth"] == "password"
+    user = values["service_user"].strip().split("\\", 1)[-1].split("@", 1)[0]
+    if read_only and not user:
+        raise PanelError("AD login kiriting.")
+    panel_host = values["panel_host"].strip()
+    if panel_host or not read_only:
+        panel_host = _host("Panel manzili", panel_host)
     group = values["admin_group"].strip()
-    if not group:
+    if not group and not read_only:
         raise PanelError("Admin guruhini kiriting.")
     suffix = values["upn_suffix"].strip().lstrip("@")
     return Settings(
         realm=domain.upper(), dc_hosts=hosts, base_dn=base_dn,
-        service_principal=f"HTTP/{_host('Panel manzili', values['panel_host'])}@{domain.upper()}",
-        keytab=keytab, admin_group=group, managed_ous=managed,
+        panel_host=panel_host, service_principal=f"HTTP/{panel_host}@{domain.upper()}",
+        keytab=keytab, admin_group=group, managed_ous=() if read_only else managed,
+        read_only=read_only, service_user=user, service_password=password if read_only else "",
         upn_suffix=_host("UPN qo'shimchasi", suffix) if suffix else domain,
         **{k: values[k] for k in ("idle_minutes", "max_hours", "login_attempts", "api_rate")})

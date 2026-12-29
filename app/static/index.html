@@ -30,11 +30,15 @@
     <button id="apps-open">API</button>
     <button id="audit-open">Jurnal</button>
     <a href="/setup" class="button">Sozlamalar</a>
+    <span id="read-only" class="badge" hidden>Sinov rejimi: faqat ko'rish</span>
     <span id="who" class="muted"></span>
     <button id="logout">Chiqish</button>
   </header>
   <div class="layout">
-    <nav aria-label="AD daraxti"><ul id="tree" class="tree"></ul></nav>
+    <nav aria-label="AD daraxti">
+      <div class="tree-tools"><button id="tree-open">Hammasini ochish</button><button id="tree-close">Yig'ish</button></div>
+      <label class="check"><input type="checkbox" id="tree-system"> Tizim papkalari ham</label>
+      <ul id="tree" class="tree"></ul></nav>
     <section aria-live="polite">
       <div class="bar">
         <div><h2 id="title"></h2><p id="path" class="muted path"></p></div>

@@ -23,14 +23,22 @@
     <p id="settings-text" class="muted"></p>
     <label id="code-field">Sozlash kodi<input name="code" autocomplete="off" spellcheck="false"><small class="muted">Server logida yozilgan: <code>docker compose logs panel</code></small></label>
 
+    <fieldset><legend>AD ga ulanish usuli</legend>
+      <label class="check"><input type="radio" name="auth" value="keytab"> Servis akkaunt va keytab: to'liq ish rejimi</label>
+      <label class="check"><input type="radio" name="auth" value="password"> AD login va parol: sinov rejimi, faqat ko'rish</label>
+    </fieldset>
+
     <fieldset><legend>Active Directory</legend><div class="grid">
       <label>AD domeni<input name="domain" placeholder="domain.local" spellcheck="false" required></label>
-      <label>Panel manzili<input name="panel_host" placeholder="panel.domain.local" spellcheck="false" required><small class="muted">setup-ad.ps1 dagi -PanelHost bilan bir xil.</small></label>
+      <label data-auth="keytab">Panel manzili<input name="panel_host" placeholder="panel.domain.local" spellcheck="false" required><small class="muted">setup-ad.ps1 dagi -PanelHost bilan bir xil.</small></label>
       <label class="wide">DC nomlari, har qatorda bittadan<textarea name="dc_hosts" rows="2" placeholder="dc01.domain.local" spellcheck="false" required></textarea></label>
-      <label class="wide">Keytab fayli<input name="keytab" type="file"><small id="keytab-hint" class="muted"></small></label>
+      <label class="wide" data-auth="keytab">Keytab fayli<input name="keytab" type="file"><small id="keytab-hint" class="muted"></small></label>
+      <label data-auth="password">AD login<input name="service_user" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+      <label data-auth="password">AD paroli<input name="service_password" type="password" autocomplete="new-password"><small id="password-hint" class="muted"></small></label>
+      <p class="muted wide" data-auth="password">Panelga faqat shu akkaunt kiradi. AD da hech narsa o'zgartirilmaydi, API ishlamaydi.</p>
     </div></fieldset>
 
-    <fieldset><legend>Ruxsatlar</legend><div class="grid">
+    <fieldset data-auth="keytab"><legend>Ruxsatlar</legend><div class="grid">
       <label>Panelga kiradigan guruh<input name="admin_group" spellcheck="false" required></label>
       <label>UPN qo'shimchasi<input name="upn_suffix" spellcheck="false"><small class="muted">Bo'sh bo'lsa, AD domeni.</small></label>
       <label class="wide">Panel boshqaradigan OU lar, har qatorda bittadan<textarea name="managed_ous" rows="3" placeholder="OU=Xodimlar,DC=domain,DC=local" spellcheck="false"></textarea><small class="muted">Bo'sh bo'lsa, panel faqat ko'rish rejimida ishlaydi.</small></label>

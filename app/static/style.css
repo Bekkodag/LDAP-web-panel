@@ -105,3 +105,9 @@ legend { font-weight: 500; padding: 0 4px; }
   nav { max-height: 38vh; border-right: 0; border-bottom: 1px solid var(--line); }
   .grid, #app-scopes { grid-template-columns: 1fr; }
 }
+
+.tree-tools { display: flex; gap: 6px; margin-bottom: 6px; }
+.tree-tools button { font-size: 13px; padding: 4px 8px; }
+nav > .check { font-size: 13px; margin-bottom: 8px; }
+.badge { border: 1px solid currentColor; border-radius: 999px; padding: 2px 10px; font-size: 13px; }
+[hidden] { display: none !important; }

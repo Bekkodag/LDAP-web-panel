@@ -33,6 +33,16 @@ Panel DC ga 389-portda ulanadi, ulanishni Kerberos shifrlaydi (kamida 128 bit). 
 
 Quyida `domain.local`, `dc01`, `panel` va OU nomlari o'rniga o'zingiznikini yozing.
 
+## Tez sinash: faqat ko'rish
+
+AD ni tayyorlamasdan panelni ko'rib chiqish mumkin. 2-bo'limdagidek ishga tushiring va sozlash sahifasida **AD login va parol** usulini tanlang: domen, DC nomi, istalgan domen akkaunti va uning paroli yetadi.
+
+- Panel AD daraxtini, user va guruhlarni ko'rsatadi, qidiradi. AD da hech narsani o'zgartirmaydi, akkaunt Domain Admin bo'lsa ham
+- Panelga faqat shu akkaunt kiradi, API ishlamaydi
+- Parol master-parol bilan shifrlangan holda saqlanadi. Administrator emas, oddiy user akkauntini ishlating
+
+To'liq rejimga o'tish: 1-bo'limni bajaring, keyin **Sozlamalar** da **Servis akkaunt va keytab** ni tanlang.
+
 ## 1. AD ni tayyorlash (DC da)
 
 `scripts/setup-ad.ps1` faylini DC ga ko'chiring. Avval o'qib chiqing, keyin administrator PowerShell oynasida ishga tushiring:
@@ -97,6 +107,7 @@ Sertifikat berilmasa, panel o'zi self-signed sertifikat yaratadi va brauzer ogoh
 
 | Amal | Qayerda |
 |---|---|
+| Butun daraxtni ko'rish | Daraxt ustidagi **Hammasini ochish**. `System` kabi papkalar uchun **Tizim papkalari ham** |
 | User yaratish | Daraxtdan OU ni tanlang, **Yangi user** |
 | Disable yoki enable | User nomini bosing, pastdagi tugma |
 | User topish | Yuqoridagi qidiruv, butun domen bo'yicha |

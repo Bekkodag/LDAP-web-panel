@@ -8,6 +8,7 @@ import binascii
 import secrets
 import threading
 import time
+from typing import Literal
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -24,6 +25,8 @@ _edit = {"token": "", "until": 0.0, "password": ""}
 
 class Values(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    auth: Literal["keytab", "password"] = "keytab"
+    service_user: str = Field("", max_length=256)
     domain: str = Field(max_length=253)
     dc_hosts: list[str] = Field(max_length=20)
     panel_host: str = Field(max_length=253)
@@ -41,7 +44,8 @@ class Create(BaseModel):
     code: str = Field(max_length=100)
     master_password: str = Field(max_length=1024)
     values: Values
-    keytab: str = Field(max_length=200_000)
+    keytab: str | None = Field(None, max_length=200_000)
+    service_password: str | None = Field(None, max_length=256)
     force: bool = False
 
 
@@ -54,6 +58,7 @@ class Save(BaseModel):
     model_config = ConfigDict(extra="forbid")
     values: Values
     keytab: str | None = Field(None, max_length=200_000)
+    service_password: str | None = Field(None, max_length=256)
     new_master_password: str | None = Field(None, max_length=1024)
     force: bool = False
 
@@ -81,12 +86,22 @@ def read_keytab(text: str) -> bytes:
     return data
 
 
-def store(password: str, values: dict, keytab: bytes, force: bool) -> None:
+def store(password: str, values: dict, keytab: bytes, service_password: str, force: bool) -> None:
+    """Tanlangan usulga tegishli sirgina saqlanadi, ikkinchisi o'chiriladi."""
     config.build(values, "")
-    if not force and (error := check.run(values, keytab)):
+    if values["auth"] == "password":
+        keytab = b""
+        if not service_password:
+            raise PanelError("AD akkaunt parolini kiriting.")
+    else:
+        service_password = ""
+        if not keytab:
+            raise PanelError("Keytab faylini tanlang.")
+    if not force and (error := check.run(values, keytab, service_password)):
         raise PanelError(f"AD bilan tekshiruv o'tmadi. {error}", 400, "directory_error")
-    core.vault.save(password, {"values": values, "keytab": base64.b64encode(keytab).decode()})
-    core.activate(values, keytab)
+    core.vault.save(password, {"values": values, "keytab": base64.b64encode(keytab).decode(),
+                               "password": service_password})
+    core.activate(values, keytab, service_password)
 
 
 @router.get("/state")
@@ -104,7 +119,8 @@ def create(body: Create, request: Request):
             core.audit.write("sozlash", "birinchi sozlash", "", "rad etildi", ip, "kod noto'g'ri")
             raise PanelError("Sozlash kodi noto'g'ri. U server logida yozilgan.", 403)
         core.limiter.forget("source", source)
-        store(strong(body.master_password), body.values.model_dump(), read_keytab(body.keytab), body.force)
+        store(strong(body.master_password), body.values.model_dump(), read_keytab(body.keytab) if body.keytab else b"",
+              body.service_password or "", body.force)
     core.audit.write("sozlash", "birinchi sozlash", "", "ok", ip)
     return {"state": core.state()}
 
@@ -124,7 +140,7 @@ def open_settings(body: Open, request: Request):
             raise PanelError("Master-parol noto'g'ri.", 403) from None
         core.limiter.forget("source", source)
         if before == "locked":
-            core.activate(content["values"], base64.b64decode(content["keytab"]))
+            core.activate(content["values"], base64.b64decode(content["keytab"]), content.get("password", ""))
         _edit.update(token=secrets.token_urlsafe(32), until=time.monotonic() + EDIT_SECONDS, password=body.master_password)
         token = _edit["token"]
     core.audit.write("sozlash", "qulfdan ochish" if before == "locked" else "sozlamalarni ochish", "", "ok", ip)
@@ -143,9 +159,10 @@ def save(body: Save, request: Request):
         password = strong(body.new_master_password) if body.new_master_password else _edit["password"]
         values = body.values.model_dump()
         keytab = read_keytab(body.keytab) if body.keytab else base64.b64decode(old["keytab"])
-        store(password, values, keytab, body.force)
+        service_password = body.service_password or old.get("password", "")
+        store(password, values, keytab, service_password, body.force)
         _edit.update(token="", password="")
     changed = sorted(k for k in values if values[k] != old["values"].get(k))
-    changed += ["keytab"] * bool(body.keytab) + ["master-parol"] * bool(body.new_master_password)
+    changed += ["keytab"] * bool(body.keytab) + ["AD paroli"] * bool(body.service_password) + ["master-parol"] * bool(body.new_master_password)
     core.audit.write("sozlash", "sozlamalarni saqlash", ", ".join(changed), "ok", core.client_ip(request))
     return {"state": core.state()}

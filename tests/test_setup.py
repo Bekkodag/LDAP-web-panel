@@ -128,3 +128,74 @@ def test_secrets_not_in_audit(blank):
     opened(blank)
     text = open(core.audit.path).read()
     assert "birinchi sozlash" in text and MASTER not in text and core.setup_code not in text
+
+
+# --- Sinov rejimi: keytab'siz, oddiy AD akkaunt bilan ---
+
+PW = "Parol-Test-123"
+READ_ONLY = FULL | {"auth": "password", "service_user": "oddiy", "panel_host": "", "admin_group": ""}
+
+
+def create_read_only(c, **kw):
+    return create(c, **({"values": READ_ONLY, "keytab": None, "service_password": PW} | kw))
+
+
+def test_read_only_mode(blank):
+    assert create_read_only(blank).json() == {"state": "ready"}
+    assert PW not in open(core.vault.path).read() and PW not in open(core.audit.path).read()
+    c, r = login("oddiy")
+    assert r.status_code == 200 and r.json()["read_only"] and r.json()["managed_ous"] == []
+    tree = {i["name"]: i for i in c.get("/api/tree").json()["items"]}
+    assert [i["name"] for i in tree["Xodimlar"]["children"]] == ["Buxgalteriya", "IT"] and not tree["Xodimlar"]["managed"]
+    ali = c.get("/api/search", params={"q": "vali"}).json()["items"][0]["dn"]
+    assert "Sinov rejimi" in c.get("/api/object", params={"dn": ali}).json()["blocked_reason"]
+    assert login("bek")[1].status_code == 403  # admin guruhida bo'lsa ham
+    assert login("oddiy", "xato-parol")[1].status_code == 401
+
+
+def test_read_only_mode_never_writes(blank):
+    """Domain Admin akkaunti bilan ulansa ham panel hech narsani o'zgartirmaydi."""
+    assert create_read_only(blank, values=READ_ONLY | {"service_user": "TEST\\domadm"}).status_code == 200
+    c, r = login("domadm")
+    assert r.status_code == 200, r.text
+    dn = c.get("/api/search", params={"q": "vali"}).json()["items"][0]["dn"]
+    ou = "OU=IT,OU=Xodimlar,DC=test,DC=local"
+    assert c.post("/api/users/disable", json={"dn": dn}).status_code == 403
+    assert c.post("/api/users", json={"ou": ou, "first_name": "X", "login": "rejim-test", "password": PW}).status_code == 403
+    assert c.post("/api/apps", json={"name": "Ilova", "scopes": ["users:read"], "ous": [ou]}).status_code == 403
+    assert not c.get("/api/object", params={"dn": dn}).json()["disabled"]
+
+
+def test_read_only_restart_and_switch(blank):
+    create_read_only(blank)
+    core.settings = core.directory = None
+    r = opened(blank)
+    assert r.json()["was_locked"] and PW not in r.text and login("oddiy")[1].status_code == 200
+    opened(blank)
+    assert blank.post("/api/setup/save", json={"values": READ_ONLY | {"idle_minutes": 10}}).status_code == 200  # parol qoladi
+    assert login("oddiy")[1].status_code == 200
+    opened(blank)
+    assert "Keytab" in blank.post("/api/setup/save", json={"values": FULL}).json()["error"]
+    assert blank.post("/api/setup/save", json={"values": FULL, "keytab": K64}).status_code == 200
+    assert core.vault.load(MASTER)["password"] == "" and login()[1].status_code == 200
+
+
+def test_read_only_ticket_is_renewed(blank):
+    from app import kerberos
+    create_read_only(blank)
+    assert login("oddiy")[1].status_code == 200
+    before = os.environ["KRB5CCNAME"]
+    assert login("oddiy")[1].status_code == 200 and os.environ["KRB5CCNAME"] == before
+    kerberos._ticket["until"] = 0.0
+    assert login("oddiy")[1].status_code == 200 and os.environ["KRB5CCNAME"] != before
+
+
+@pytest.mark.parametrize("change,text", [
+    ({"service_password": "xato-parol"}, "login yoki parol noto'g'ri"), ({"service_password": None}, "parolini kiriting"),
+    ({"values": READ_ONLY | {"service_user": "yoqbunday"}}, "login topilmadi"),
+    ({"values": READ_ONLY | {"service_user": ""}}, "login kiriting"),
+    ({"values": READ_ONLY | {"dc_hosts": ["yoq.test.local"]}}, "88-portni tekshiring")])
+def test_read_only_refused(blank, change, text):
+    r = create_read_only(blank, **change)
+    assert r.status_code == 400 and text in r.json()["error"], r.text
+    assert core.state() == "setup"

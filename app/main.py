@@ -21,7 +21,7 @@ from .sessions import Session
 
 COOKIE = "__Host-adpanel"
 STATIC = Path(__file__).parent / "static"
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
        "form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 # Swagger UI sahifaga inline style qo'yadi, shuning uchun faqat /docs da yumshatilgan
@@ -135,7 +135,8 @@ class NewUser(BaseModel):
 def me_payload(session: Session) -> dict:
     return {"username": session.username, "display_name": session.display_name, "csrf": session.csrf,
             "base_dn": core.settings.base_dn, "managed_ous": core.settings.managed_ous,
-            "domain": core.settings.realm.lower(), "upn_suffix": core.settings.upn_suffix}
+            "domain": core.settings.realm.lower(), "upn_suffix": core.settings.upn_suffix,
+            "read_only": core.settings.read_only}
 
 
 @app.post("/api/login", include_in_schema=False)
@@ -172,9 +173,9 @@ def me(session: Session = Depends(current)):
 
 
 @app.get("/api/tree", include_in_schema=False)
-def tree(dn: str, _: Session = Depends(current)):
+def tree(system: bool = False, _: Session = Depends(current)):
     with core.directory.connect() as ad:
-        return ad.tree(dn)
+        return ad.tree(system)
 
 
 @app.get("/api/objects", include_in_schema=False)

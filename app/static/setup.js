@@ -4,7 +4,7 @@ const openForm = $("open-form");
 const form = $("settings-form");
 const LISTS = ["dc_hosts", "managed_ous"];
 const NUMBERS = ["idle_minutes", "max_hours", "login_attempts", "api_rate"];
-const TEXTS = ["domain", "panel_host", "admin_group", "upn_suffix"];
+const TEXTS = ["domain", "panel_host", "admin_group", "upn_suffix", "service_user"];
 let token = null; // null bo'lsa, birinchi sozlash
 
 function setError(root, message) {
@@ -43,17 +43,34 @@ async function busy(root, text, work) {
   }
 }
 
+function showAuth() {
+  const auth = form.elements.auth.value;
+  const first = token === null;
+  form.querySelectorAll("[data-auth]").forEach((part) => { part.hidden = part.dataset.auth !== auth; });
+  const byKeytab = auth === "keytab";
+  form.panel_host.required = form.admin_group.required = byKeytab;
+  form.keytab.required = first && byKeytab;
+  form.service_user.required = !byKeytab;
+  form.service_password.required = first && !byKeytab;
+  if (first) {
+    $("settings-text").textContent = byKeytab
+      ? "Avval DC da setup-ad.ps1 ni ishga tushiring, u yaratgan keytab faylini shu yerga yuklaysiz."
+      : "DC da hech narsa tayyorlash shart emas: AD daraxtini ko'rish uchun oddiy domen akkaunti yetadi.";
+  }
+}
+
+form.querySelectorAll("[name=auth]").forEach((radio) => radio.addEventListener("change", showAuth));
+
 function showSettings(values) {
   const first = token === null;
   openForm.hidden = true;
   form.hidden = false;
   $("settings-title").textContent = first ? "Birinchi sozlash" : "Sozlamalar";
-  $("settings-text").textContent = first
-    ? "Avval DC da setup-ad.ps1 ni ishga tushiring, u yaratgan keytab faylini shu yerga yuklaysiz."
-    : "Saqlangach, panelga kirganlar qayta login qiladi.";
+  $("settings-text").textContent = "Saqlangach, panelga kirganlar qayta login qiladi.";
   $("code-field").hidden = !first;
   form.code.required = first;
-  form.keytab.required = first;
+  form.elements.auth.value = values.auth || "keytab";
+  $("password-hint").textContent = first ? "Master-parol bilan shifrlab saqlanadi." : "Bo'sh qoldirsangiz, hozirgisi qoladi.";
   $("keytab-hint").textContent = first ? "setup-ad.ps1 yaratgan adpanel.keytab." : "Bo'sh qoldirsangiz, hozirgisi qoladi.";
   $("master-legend").textContent = first ? "Master-parol" : "Master-parolni almashtirish";
   form.master.required = first;
@@ -62,7 +79,8 @@ function showSettings(values) {
     : "Almashtirmasangiz, bo'sh qoldiring.";
   $("settings-back").hidden = first;
   for (const name of LISTS) form.elements[name].value = values[name].join("\n");
-  for (const name of [...TEXTS, ...NUMBERS]) form.elements[name].value = values[name];
+  for (const name of [...TEXTS, ...NUMBERS]) form.elements[name].value = values[name] ?? "";
+  showAuth();
 }
 
 async function fileBase64(file) {
@@ -75,17 +93,18 @@ form.addEventListener("submit", (event) => {
   event.preventDefault();
   if (form.master.value !== form.master2.value) return setError(form, "Master-parollar bir xil emas.");
   busy(form, "AD bilan tekshirilmoqda…", async () => {
-    const values = {};
+    const values = { auth: form.elements.auth.value };
     for (const name of LISTS) values[name] = form.elements[name].value.split("\n").map((v) => v.trim()).filter(Boolean);
     for (const name of TEXTS) values[name] = form.elements[name].value.trim();
     for (const name of NUMBERS) values[name] = Number(form.elements[name].value);
+    const servicePassword = form.service_password.value || null;
     const keytab = form.keytab.files[0] ? await fileBase64(form.keytab.files[0]) : null;
     const force = form.force.checked;
     try {
       if (token === null) {
-        await api("/api/setup/create", { code: form.code.value, master_password: form.master.value, values, keytab, force });
+        await api("/api/setup/create", { code: form.code.value, master_password: form.master.value, values, keytab, service_password: servicePassword, force });
       } else {
-        await api("/api/setup/save", { values, keytab, new_master_password: form.master.value || null, force });
+        await api("/api/setup/save", { values, keytab, service_password: servicePassword, new_master_password: form.master.value || null, force });
       }
     } catch (error) {
       $("force-field").hidden = !error.message.startsWith("AD bilan tekshiruv");

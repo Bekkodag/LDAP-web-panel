@@ -31,6 +31,8 @@ Boshqa tizimlar --HTTPS + API kalit-->               --LDAP 389, Kerberos bilan 
 
 Uch holat bor: sozlanmagan (server logidagi kod kerak), qulflangan (master-parol kerak) va ishlayapti. Ishlamayotgan holatda API `503 not_ready` qaytaradi.
 
+**Sinov rejimi.** Keytab o'rniga oddiy AD akkaunt va parol bilan ham ulanish mumkin. Keytab bo'lmagani uchun panel boshqa userning ticketini tekshira olmaydi, shu sabab unga faqat sozlamadagi akkaunt kiradi. Boshqariladigan OU lar ro'yxati bo'sh bo'ladi va har qanday o'zgartirish rad etiladi.
+
 **Kirish.** Panel userni AD dan topadi va parolini Kerberos orqali tekshiradi. Parol DC ga yuborilmaydi. Olingan ticket panelning o'z keytab'i bilan ochiladi, shuning uchun soxta KDC panelni alday olmaydi. Keyin `AD-Panel-Admins` a'zoligi tekshiriladi, guruh ichidagi guruhlar ham hisobga olinadi.
 
 **AD amallari.** Hamma o'qish va yozish `svc-adpanel` nomidan bajariladi. DC loglarida ham shu akkaunt ko'rinadi, amalni qaysi odam qilgani panelning audit logida turadi.

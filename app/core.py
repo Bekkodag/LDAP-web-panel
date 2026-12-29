@@ -43,20 +43,21 @@ def state() -> str:
     return "ready" if settings else "locked" if vault.exists() else "setup"
 
 
-def activate(values: dict, keytab: bytes) -> None:
+def activate(values: dict, keytab: bytes, password: str = "") -> None:
     """Sozlamalarni ishga tushiradi. Keytab faqat xotiradagi /tmp ga (konteynerda tmpfs) yoziladi."""
     global settings, directory, _runtime
     folder = tempfile.mkdtemp(prefix="adpanel-")
     path = f"{folder}/keytab"
     with open(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), "wb") as f:
         f.write(keytab)
-    new = config.build(values, path)
+    new = config.build(values, path, password)
     kerberos.configure(new, folder)
     old, _runtime = _runtime, folder
     settings, directory = new, Directory(new)
     sessions.configure(new.idle_minutes * 60, new.max_hours * 3600)
     limiter.per_user, api_rate.per_minute = new.login_attempts, new.api_rate
-    tls.use(DATA_DIR, new.service_principal.split("/", 1)[1].split("@")[0])
+    if new.panel_host:
+        tls.use(DATA_DIR, new.panel_host)
     if old:
         shutil.rmtree(old, ignore_errors=True)
 
@@ -69,7 +70,7 @@ def start() -> None:
         try:
             with open(MASTER_FILE, encoding="utf-8") as f:
                 content = vault.load(f.read().rstrip("\r\n"))
-            activate(content["values"], base64.b64decode(content["keytab"]))
+            activate(content["values"], base64.b64decode(content["keytab"]), content.get("password", ""))
             log.info("Sozlamalar master-password fayli bilan ochildi")
         except (WrongPassword, OSError, PanelError) as exc:
             log.error("master-password fayli bilan ochilmadi (%s). Brauzerda /setup ni oching.", type(exc).__name__)

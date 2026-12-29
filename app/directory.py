@@ -12,6 +12,7 @@ import ldap.sasl
 from ldap.controls import SimplePagedResultsControl
 from ldap.filter import escape_filter_chars as esc
 
+from . import kerberos
 from .config import Settings
 from .errors import PanelError
 
@@ -31,7 +32,9 @@ PRIVILEGED_RIDS = (512, 516, 518, 519, 520, 521, 526, 527)
 # Administrators, Account/Server/Print/Backup Operators, Replicator
 PRIVILEGED_BUILTIN = (544, 548, 549, 550, 551, 552)
 
-CONTAINERS = "(|(objectClass=organizationalUnit)(objectClass=container)(objectClass=builtinDomain))"
+TREE_LIMIT = 20000
+CONTAINERS = ("(|(objectClass=organizationalUnit)(objectClass=container)(objectClass=builtinDomain)"
+              "(objectClass=lostAndFound)(objectClass=msDS-QuotaContainer))")
 LEAVES = "(|(objectCategory=person)(objectClass=group)(objectClass=computer))"
 VISIBLE = "(!(showInAdvancedViewOnly=TRUE))"
 LIST_ATTRS = ["objectClass", "objectGUID", "name", "sAMAccountName", "displayName", "description", "userAccountControl"]
@@ -143,6 +146,7 @@ class Directory:
                 pass
 
     def _bind(self):
+        kerberos.refresh(self.s)
         last = None
         for host in self.s.dc_hosts:
             conn = ldap.initialize(f"ldap://{host}:389", bytes_mode=False)
@@ -203,10 +207,21 @@ class Connection:
         order = {"ou": 0, "container": 1, "user": 2, "group": 3, "contact": 4, "computer": 5}
         return sorted(entries, key=lambda e: (order.get(e["kind"], 9), e["name"].lower()))
 
-    def tree(self, dn: str) -> list[dict]:
-        self.read(dn, ["objectClass"])
-        found, _ = self.search(dn, ldap.SCOPE_ONELEVEL, f"(&{CONTAINERS}{VISIBLE})", LIST_ATTRS)
-        return self._sorted([{**e.summary(), "managed": self.managed(e.dn)} for e in found])
+    def tree(self, system: bool = False) -> dict:
+        """Domenning butun daraxti. system: ADUC dagi "Advanced Features" kabi tizim papkalari ham."""
+        found, cut = self.search(self.s.base_dn, ldap.SCOPE_SUBTREE,
+                                 CONTAINERS if system else f"(&{CONTAINERS}{VISIBLE})", LIST_ATTRS, limit=TREE_LIMIT)
+        nodes = {norm_dn(e.dn): {**e.summary(), "managed": self.managed(e.dn), "children": []} for e in found}
+        root = norm_dn(self.s.base_dn)
+        top: list[dict] = []
+        for key, node in nodes.items():
+            if key[1:] == root:
+                top.append(node)
+            elif key[1:] in nodes:  # ota papkasi yashirin bo'lsa, o'zi ham ko'rsatilmaydi
+                nodes[key[1:]]["children"].append(node)
+        for node in nodes.values():
+            node["children"] = self._sorted(node["children"])
+        return {"items": self._sorted(top), "truncated": cut}
 
     def objects(self, dn: str) -> dict:
         self.read(dn, ["objectClass"])
@@ -254,8 +269,10 @@ class Connection:
 
     def is_panel_admin(self, dn: str) -> bool:
         """Guruh a'zoligi (ichma-ich guruhlar bilan) va akkaunt faolligi."""
+        user = self.read(dn, ["userAccountControl", "sAMAccountName"])
+        if self.s.read_only:
+            return not user.disabled and (user.get("sAMAccountName") or "").lower() == self.s.service_user.lower()
         group = self.admin_group()
-        user = self.read(dn, ["userAccountControl"])
         return bool(group) and not user.disabled and self._member_of(dn, [group])
 
     def admin_group(self) -> str | None:
@@ -285,6 +302,8 @@ class Connection:
         """
         if e.kind != "user":
             return "Bu user emas."
+        if self.s.read_only:
+            return "Sinov rejimi: panel faqat ko'rsatadi, hech narsani o'zgartirmaydi."
         if not self.managed(e.dn):
             return "User panel boshqaradigan OU ichida emas."
         principal = self.s.service_principal.split("@")[0].lower()
