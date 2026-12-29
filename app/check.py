@@ -20,6 +20,8 @@ from .errors import PanelError
 HINTS = {
     "Cannot contact any KDC": "DC ga ulanib bo'lmadi: DC nomi, DNS va 88-portni tekshiring.",
     "Cannot find KDC": "DC ga ulanib bo'lmadi: DC nomi, DNS va 88-portni tekshiring.",
+    # DNS vaqtincha javob bermasa, krb5 xatoni EAGAIN deb qaytaradi
+    "Resource temporarily unavailable": "DC ga ulanib bo'lmadi: DC nomi, DNS va 88-portni tekshiring.",
     "Can't contact LDAP server": "DC ning 389-portiga ulanib bo'lmadi: DC nomi, DNS va portni tekshiring.",
     "Clock skew": "Panel serverining vaqti DC bilan mos emas: NTP ni sozlang.",
     "Server not found in Kerberos database": "DC nomi noto'g'ri: uning AD dagi to'liq nomini kiriting.",
