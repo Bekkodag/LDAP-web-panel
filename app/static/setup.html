@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sozlamalar · AD panel</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main class="login">
+  <form id="open-form" class="card" hidden>
+    <h1 id="open-title"></h1>
+    <p id="open-text" class="muted"></p>
+    <label>Master-parol<input name="master" type="password" autocomplete="current-password" required></label>
+    <p class="error" role="alert" hidden></p>
+    <button class="primary">Ochish</button>
+    <a href="/" id="open-back" hidden>Panelga qaytish</a>
+  </form>
+
+  <form id="settings-form" class="card setup-card" autocomplete="off" hidden>
+    <h1 id="settings-title"></h1>
+    <p id="settings-text" class="muted"></p>
+    <label id="code-field">Sozlash kodi<input name="code" autocomplete="off" spellcheck="false"><small class="muted">Server logida yozilgan: <code>docker compose logs panel</code></small></label>
+
+    <fieldset><legend>Active Directory</legend><div class="grid">
+      <label>AD domeni<input name="domain" placeholder="domain.local" spellcheck="false" required></label>
+      <label>Panel manzili<input name="panel_host" placeholder="panel.domain.local" spellcheck="false" required><small class="muted">setup-ad.ps1 dagi -PanelHost bilan bir xil.</small></label>
+      <label class="wide">DC nomlari, har qatorda bittadan<textarea name="dc_hosts" rows="2" placeholder="dc01.domain.local" spellcheck="false" required></textarea></label>
+      <label class="wide">Keytab fayli<input name="keytab" type="file"><small id="keytab-hint" class="muted"></small></label>
+    </div></fieldset>
+
+    <fieldset><legend>Ruxsatlar</legend><div class="grid">
+      <label>Panelga kiradigan guruh<input name="admin_group" spellcheck="false" required></label>
+      <label>UPN qo'shimchasi<input name="upn_suffix" spellcheck="false"><small class="muted">Bo'sh bo'lsa, AD domeni.</small></label>
+      <label class="wide">Panel boshqaradigan OU lar, har qatorda bittadan<textarea name="managed_ous" rows="3" placeholder="OU=Xodimlar,DC=domain,DC=local" spellcheck="false"></textarea><small class="muted">Bo'sh bo'lsa, panel faqat ko'rish rejimida ishlaydi.</small></label>
+    </div></fieldset>
+
+    <fieldset><legend>Cheklovlar</legend><div class="grid">
+      <label>Harakatsiz sessiya, daqiqa<input name="idle_minutes" type="number" min="1" max="1440" required></label>
+      <label>Eng uzun sessiya, soat<input name="max_hours" type="number" min="1" max="168" required></label>
+      <label>15 daqiqada login urinishlari<input name="login_attempts" type="number" min="1" max="100" required><small class="muted">AD dagi lockout chegarasidan kichik bo'lsin.</small></label>
+      <label>API: ilovaga daqiqasiga so'rov<input name="api_rate" type="number" min="1" max="100000" required></label>
+    </div></fieldset>
+
+    <fieldset><legend id="master-legend"></legend><div class="grid">
+      <label>Master-parol<input name="master" type="password" minlength="12" autocomplete="new-password"></label>
+      <label>Yana bir marta<input name="master2" type="password" autocomplete="new-password"></label>
+      <p id="master-hint" class="muted wide"></p>
+    </div></fieldset>
+
+    <p class="error" role="alert" hidden></p>
+    <label class="check" id="force-field" hidden><input type="checkbox" name="force"> Tekshiruvsiz saqlash</label>
+    <div class="actions"><a href="/" id="settings-back" class="button" hidden>Bekor qilish</a><button class="primary">Tekshirish va saqlash</button></div>
+  </form>
+</main>
+<script src="/static/setup.js"></script>
+</body>
+</html>

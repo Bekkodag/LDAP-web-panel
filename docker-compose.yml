@@ -1,12 +1,12 @@
 services:
   panel:
     build: .
-    image: ad-panel:1.1
+    image: ad-panel:1.2
     restart: unless-stopped
-    env_file: .env
     ports:
       - "443:8443"
     volumes:
+      # Ixtiyoriy: tls.crt, tls.key va master-password (README ga qarang)
       - ./secrets:/run/adpanel:ro
       - data:/data
     read_only: true

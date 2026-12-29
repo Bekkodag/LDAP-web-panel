@@ -85,9 +85,7 @@ tool domain passwordsettings set --account-lockout-threshold=6 "${db[@]}" >/dev/
 tool domain exportkeytab "$dir/adpanel.keytab" --principal=HTTP/panel.test.local -s "$dir/dom/etc/smb.conf"
 chmod 644 "$dir/adpanel.keytab"  # test kaliti, sir emas
 cat > "$dir/env.sh" <<ENV
-export AD_DOMAIN=test.local DC_HOSTS=dc01.test.local PANEL_HOST=panel.test.local
-export MANAGED_OUS="OU=Xodimlar,DC=test,DC=local" KEYTAB_FILE=$dir/adpanel.keytab
-export AUDIT_FILE=/tmp/adpanel-test/audit.log APPS_FILE=/tmp/adpanel-test/apps.db ADPANEL_LIVE_TEST=1
+export ADPANEL_LIVE_TEST=1 KEYTAB_FILE=$dir/adpanel.keytab DATA_DIR=/tmp/adpanel-test
 ENV
 samba -s "$dir/dom/etc/smb.conf" -D
 for _ in $(seq 30); do

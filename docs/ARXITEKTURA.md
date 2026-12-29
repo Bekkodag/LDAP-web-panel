@@ -9,7 +9,10 @@ Boshqa tizimlar --HTTPS + API kalit-->               --LDAP 389, Kerberos bilan 
 
 | Fayl | Vazifasi |
 |---|---|
-| `app/config.py` | `.env` sozlamalarini o'qiydi va tekshiradi |
+| `app/config.py` | Sozlamalar modeli va ularni tekshirish |
+| `app/vault.py` | Sozlamalar va keytab uchun shifrlangan fayl |
+| `app/setup.py`, `app/check.py` | `/setup` sahifasi, saqlashdan oldin AD ni sinash |
+| `app/serve.py`, `app/tls.py` | Ishga tushirish va HTTPS sertifikati |
 | `app/kerberos.py` | User parolini Kerberos orqali tekshiradi |
 | `app/directory.py` | AD bilan ishlash: daraxt, qidiruv, yaratish, disable, ruxsatlar |
 | `app/sessions.py` | Sessiyalar va login urinishlari cheklovi |
@@ -24,6 +27,10 @@ Boshqa tizimlar --HTTPS + API kalit-->               --LDAP 389, Kerberos bilan 
 
 ## Qanday ishlaydi
 
+**Sozlamalar.** `/data/settings.enc` da shifrlangan holda turadi. Argon2id (64 MB, 3 marta, 4 oqim) master-paroldan 256 bitli kalit yasaydi, AES-256-GCM shu kalit bilan shifrlaydi va faylga tegilganini ham sezadi. Argon2 ning o'zi bir tomonlama xesh, sozlamalarni esa qayta o'qish kerak, shuning uchun u kalit yasashda ishlatiladi. Ochilgan keytab faqat xotiradagi `/tmp` da turadi.
+
+Uch holat bor: sozlanmagan (server logidagi kod kerak), qulflangan (master-parol kerak) va ishlayapti. Ishlamayotgan holatda API `503 not_ready` qaytaradi.
+
 **Kirish.** Panel userni AD dan topadi va parolini Kerberos orqali tekshiradi. Parol DC ga yuborilmaydi. Olingan ticket panelning o'z keytab'i bilan ochiladi, shuning uchun soxta KDC panelni alday olmaydi. Keyin `AD-Panel-Admins` a'zoligi tekshiriladi, guruh ichidagi guruhlar ham hisobga olinadi.
 
 **AD amallari.** Hamma o'qish va yozish `svc-adpanel` nomidan bajariladi. DC loglarida ham shu akkaunt ko'rinadi, amalni qaysi odam qilgani panelning audit logida turadi.
@@ -37,14 +44,15 @@ Boshqa tizimlar --HTTPS + API kalit-->               --LDAP 389, Kerberos bilan 
 ## Himoya
 
 - Shifrlash 128 bitdan past bo'lsa, panel AD bilan ishlamaydi.
-- Yozish faqat `MANAGED_OUS` ichida. Buni panel ham, AD huquqlari ham cheklaydi.
+- Yozish faqat sozlamadagi OU lar ichida. Buni panel ham, AD huquqlari ham cheklaydi.
 - Tizim akkauntlari (`krbtgt`, Administrator), administratorlar, servis akkaunt va o'z akkauntingiz o'zgartirilmaydi.
 - Har bir o'zgartirishda guruh a'zoligi qayta tekshiriladi.
 - Audit logga avval "boshlandi", keyin natija yoziladi. Logga yozib bo'lmasa, amal bajarilmaydi. Parollar yozilmaydi.
 - 15 daqiqada bitta login uchun 4 ta urinish. Buni AD dagi lockout chegarasidan kichik qilib qo'ying.
 - API kaliti 256 bit tasodifiy, faqat SHA-256 xeshi saqlanadi. Almashtirilgan yoki o'chirilgan kalit shu zahoti ishlamay qoladi.
 - API ilovasi panel administratorlariga tegmaydi: aks holda ularning parolini almashtirib, panelga kirib olishi mumkin edi. Administrator huquqi beradigan guruhlar ham yopiq.
-- Sessiya 30 daqiqa harakatsizlikdan yoki 8 soatdan keyin tugaydi, panel restart bo'lsa ham.
+- Sessiya 30 daqiqa harakatsizlikdan yoki 8 soatdan keyin tugaydi, panel restart bo'lsa yoki sozlamalar o'zgarsa ham.
+- Master-parolni 15 daqiqada bitta IP dan 5 marta xato kiritish mumkin. Uni bilgan odam panelni to'liq boshqaradi: admin guruhini ham o'zgartira oladi.
 - Konteyner root emas va fayl tizimi faqat o'qish uchun.
 
 ## Cheklovlar

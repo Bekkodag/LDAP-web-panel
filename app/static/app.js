@@ -457,4 +457,8 @@ document.querySelectorAll("[data-close]").forEach((button) =>
 // Yaratish oynasi yopilganda parol sahifada qolmasin.
 $("create").addEventListener("close", () => $("create-form").reset());
 
-fetch("/api/me").then(async (r) => (r.ok ? showApp(await r.json()) : showLogin(""))).catch(() => showLogin("Panel serveri javob bermayapti."));
+fetch("/api/me").then(async (r) => {
+  if (r.status === 503) location.replace("/setup"); // sozlanmagan yoki qulflangan
+  else if (r.ok) showApp(await r.json());
+  else showLogin("");
+}).catch(() => showLogin("Panel serveri javob bermayapti."));

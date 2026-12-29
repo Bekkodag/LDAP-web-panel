@@ -34,13 +34,15 @@ You need a Linux server with Docker Compose that can reach the DC on ports 53, 8
 
    ```bash
    git clone https://github.com/Bekkodag/LDAP-web-panel.git && cd LDAP-web-panel
-   cp .env.example .env                  # then edit it
-   cp /tmp/adpanel.keytab secrets/       # the file copied from the DC
-   sudo chown 10001 secrets/adpanel.keytab && sudo chmod 400 secrets/adpanel.keytab
    docker compose up -d --build
+   docker compose logs panel             # shows the one-time setup code
    ```
 
+   There is no `.env` file. Open `https://panel.domain.local`, enter the setup code, the domain settings and the keytab file, and choose a master password. The panel tests the connection to AD before it saves.
+
 3. Put `tls.crt` and `tls.key` in `secrets/` (owner `10001`). Without them the panel makes a self-signed certificate, which is fine only for a trial.
+
+Settings and the keytab are stored encrypted: Argon2id derives a key from the master password, AES-256-GCM encrypts with it. The master password is not stored and cannot be recovered. After a restart the panel and the API stay locked until someone enters it at `/setup`. To unlock automatically, put it in `secrets/master-password` (owner `10001`, mode `400`); anyone with full access to the server can then decrypt the settings too.
 
 The keytab is as sensitive as a password. Never commit or email it.
 

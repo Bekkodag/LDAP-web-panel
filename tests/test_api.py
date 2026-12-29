@@ -64,7 +64,7 @@ def test_key_lifecycle(panel):
     assert panel.post(f"/api/apps/{app['id']}/revoke", json={}).status_code == 200
     assert code(bearer(key).get("/api/v1/whoami")) == (401, "unauthorized")
     assert panel.post(f"/api/apps/{app['id']}/rotate", json={}).status_code == 404
-    raw = open(core.settings.apps_file, "rb").read()
+    raw = open(core.apps.path, "rb").read()
     assert key.split("_", 2)[2].encode() not in raw
 
 
@@ -77,7 +77,7 @@ def test_bad_keys():
 def test_expired_and_ip(panel):
     app, c = make(panel, expires_days=1)
     import sqlite3
-    with sqlite3.connect(core.settings.apps_file) as db:
+    with sqlite3.connect(core.apps.path) as db:
         db.execute("UPDATE apps SET expires_at = '2020-01-01T00:00:00+00:00' WHERE id = ?", (app["id"],))
     assert c.get("/api/v1/whoami").status_code == 401
     assert code(make(panel, networks=["10.9.0.0/16"])[1].get("/api/v1/whoami")) == (403, "ip_not_allowed")
@@ -251,5 +251,5 @@ def test_verify_attempts_are_limited(full):
 
 
 def test_no_secrets_in_audit(full):
-    text = open(core.settings.audit_file).read()
+    text = open(core.audit.path).read()
     assert "app:" in text and "Kuz!" not in text and "adp_" not in text and GOOD not in text

@@ -17,9 +17,14 @@ class Session:
 
 class Sessions:
     def __init__(self, idle_seconds: int, max_seconds: int):
-        self.idle, self.max = idle_seconds, max_seconds
-        self._items: dict[str, Session] = {}
         self._lock = threading.Lock()
+        self.configure(idle_seconds, max_seconds)
+
+    def configure(self, idle_seconds: int, max_seconds: int) -> None:
+        """Yangi muddatlar. Hamma qayta kiradi, chunki admin guruhi ham o'zgargan bo'lishi mumkin."""
+        with self._lock:
+            self.idle, self.max = idle_seconds, max_seconds
+            self._items: dict[str, Session] = {}
 
     def create(self, **kwargs) -> tuple[str, Session]:
         token, session = secrets.token_urlsafe(32), Session(**kwargs)
@@ -72,6 +77,10 @@ class LoginLimiter:
                 return False
             hits.append(now)
             return True
+
+    def forget(self, kind: str, name: str) -> None:
+        with self._lock:
+            self._hits.pop((kind, name.lower()), None)
 
     def success(self, user: str, source: str) -> None:
         with self._lock:

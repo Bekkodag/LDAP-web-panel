@@ -14,7 +14,7 @@ if os.environ.get("ADPANEL_LIVE_TEST") != "1":
 
 from app import core, main  # noqa: E402
 
-B = main.settings.base_dn
+B = core.settings.base_dn
 PW = "Parol-Test-123"
 IT = f"OU=IT,OU=Xodimlar,{B}"
 RUN = format(int(time.time()) % 10**7, "d")
@@ -60,7 +60,7 @@ def test_login_refused(name, password, code):
 
 def test_limiter():
     names = ["bek", "BEK", "TEST\\bek", "bek@test.local", "bek"]
-    codes = [login(names[_ % 5], "xato")[1].status_code for _ in range(main.settings.login_attempts + 1)]
+    codes = [login(names[_ % 5], "xato")[1].status_code for _ in range(core.settings.login_attempts + 1)]
     assert codes[-1] == 429 and set(codes[:-1]) == {401}
 
 
@@ -128,7 +128,7 @@ def test_protected(client, dn):
 
 
 def test_audit_has_no_password(client):
-    text = open(main.settings.audit_file).read()
+    text = open(core.audit.path).read()
     assert PW not in text and "Quyosh" not in text
     last = [json.loads(line) for line in text.splitlines()]
     assert {"login", "user yaratish", "disable", "enable"} <= {r["action"] for r in last}
@@ -136,14 +136,14 @@ def test_audit_has_no_password(client):
 
 def test_encrypted():
     import ldap
-    with main.directory.connect() as ad:
+    with core.directory.connect() as ad:
         assert ad.c.get_option(ldap.OPT_X_SASL_SSF) >= 128
 
 
 def test_ous_enforced_by_ad():
     """Panel tekshiruvi chetlab o'tilsa ham, AD ning o'zi boshqa OU ga yozdirmaydi."""
     import ldap
-    with main.directory.connect() as ad, pytest.raises(ldap.INSUFFICIENT_ACCESS):
+    with core.directory.connect() as ad, pytest.raises(ldap.INSUFFICIENT_ACCESS):
         ad.c.modify_ext_s(f"CN=Chet User,OU=Boshqa,{B}", [(ldap.MOD_REPLACE, "userAccountControl", [b"514"])])
 
 

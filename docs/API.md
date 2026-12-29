@@ -120,6 +120,7 @@ Kodda `message` emas, `code` ni tekshiring.
 | 429 | `rate_limited`, `too_many_attempts` | `Retry-After` sekund kuting |
 | 502 | `directory_error` | AD rad etdi, panel logini ko'ring |
 | 503 | `directory_unavailable` | Keyinroq qayta urining |
+| 503 | `not_ready` | Panel qulflangan, administrator master-parolni kiritishi kerak |
 
 `disable`, `enable`, `unlock` va guruhga qo'shish-chiqarishni takrorlash xavfsiz. `POST /users` javobi yetib kelmasa, avval `GET /users?login=...` bilan tekshiring.
 

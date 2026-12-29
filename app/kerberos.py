@@ -43,15 +43,15 @@ def write_config(settings: Settings, path: str) -> None:
 """)
 
 
-def configure(settings: Settings) -> None:
+def configure(settings: Settings, folder: str) -> None:
     """Servis akkaunt ticketi keytab'dan avtomatik olinadi va yangilanadi."""
     if not os.access(settings.keytab, os.R_OK):
         raise PanelError(f"Keytab o'qilmadi: {settings.keytab}", 503, "directory_unavailable")
-    path = os.environ.get("PANEL_KRB5_CONF", "/tmp/adpanel-krb5.conf")
+    path = f"{folder}/krb5.conf"
     write_config(settings, path)
     os.environ["KRB5_CONFIG"] = path
     os.environ["KRB5_CLIENT_KTNAME"] = f"FILE:{settings.keytab}"
-    os.environ["KRB5CCNAME"] = "MEMORY:adpanel-service"
+    os.environ["KRB5CCNAME"] = f"MEMORY:{folder}"  # eski sozlamaning ticketi qayta ishlatilmasin
     os.environ["KRB5RCACHENAME"] = "none:"
 
 
@@ -98,6 +98,14 @@ def check_password(settings: Settings, sam: str, password: str) -> bool:
         raise PanelError("Panel keytab'i AD dagi kalitga mos emas. Keytab'ni qayta yarating.", 503,
                          "directory_unavailable") from exc
     return confirmed.lower() == principal.lower()
+
+
+def check_keytab(settings: Settings) -> None:
+    """Panel o'ziga ticket olib, uni keytab bilan ocha olishini tekshiradi (SPN va kalit mosligi)."""
+    client = gssapi.SecurityContext(name=_principal(settings.service_principal), usage="initiate", mech=KRB5)
+    server = gssapi.SecurityContext(
+        creds=gssapi.Credentials(usage="accept", store={"keytab": f"FILE:{settings.keytab}"}), usage="accept")
+    server.step(client.step())
 
 
 def _krb_code(exc: gssapi.exceptions.GSSError) -> int:

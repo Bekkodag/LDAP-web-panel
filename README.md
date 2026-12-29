@@ -59,17 +59,28 @@ Birinchi marta ishchi OU emas, alohida test OU bilan boshlang. OU larni keyin qo
 
 ```bash
 git clone https://github.com/Bekkodag/LDAP-web-panel.git && cd LDAP-web-panel
-cp .env.example .env          # keyin .env ni tahrirlang
-cp /tmp/adpanel.keytab secrets/   # DC dan ko'chirilgan fayl
-sudo chown 10001 secrets/adpanel.keytab
-sudo chmod 400 secrets/adpanel.keytab
 docker compose up -d --build
-docker compose logs -f panel
+docker compose logs panel       # sozlash kodi shu yerda
 ```
 
-Keytab parol bilan teng. Uni email yoki chat orqali yubormang, DC dagi nusxasini o'chiring.
+`.env` fayli yo'q, hamma narsa brauzerda kiritiladi. `https://panel.domain.local` ni oching, sozlash sahifasi o'zi chiqadi:
 
-Keyin `https://panel.domain.local` ni oching.
+1. Logdagi **sozlash kodini** yozing. U panelni sizdan oldin birov sozlab qo'yishidan saqlaydi.
+2. Domen, DC nomi, panel manzili va OU larni kiriting, `adpanel.keytab` faylini yuklang.
+3. **Master-parol** o'ylab toping (kamida 12 belgi) va parol menejerida saqlang.
+4. **Tekshirish va saqlash** ni bosing. Panel avval AD ga ulanib ko'radi va xato bo'lsa, sababini aytadi.
+
+Keytab parol bilan teng. Uni email yoki chat orqali yubormang, yuklab bo'lgach nusxalarini o'chiring.
+
+### Master-parol
+
+Sozlamalar va keytab diskda shifrlangan holda turadi: master-paroldan Argon2id kalit yasaydi, AES-256-GCM shu kalit bilan shifrlaydi. Master-parolning o'zi saqlanmaydi.
+
+- **Server qayta ishga tushsa**, panel va API qulflanadi. `/setup` da master-parolni kiritsangiz, ochiladi.
+- **O'zi ochilsin desangiz**, parolni `secrets/master-password` fayliga yozing (egasi `10001`, huquqi `400`). Qulay, lekin serverga to'liq kira olgan odam sozlamalarni ham ocha oladi.
+- **Parol yo'qolsa**, tiklab bo'lmaydi. `docker compose exec panel rm /data/settings.enc` va `docker compose restart` dan keyin qaytadan sozlaysiz. API kalitlari va jurnal saqlanib qoladi.
+
+Sozlamalarni keyin o'zgartirish: panelda **Sozlamalar** tugmasi. AD ga ulanib bo'lmay qolsa ham ishlaydi.
 
 ### HTTPS sertifikati
 
@@ -93,7 +104,7 @@ Sertifikat berilmasa, panel o'zi self-signed sertifikat yaratadi va brauzer ogoh
 | Boshqa tizimni ulash | **API**, **Yangi ilova** ([docs/API.md](docs/API.md)) |
 | Panelga odam qo'shish | AD da `AD-Panel-Admins` guruhiga qo'shing |
 
-Daraxtda kulrang OU larni faqat ko'rish mumkin, ular `MANAGED_OUS` ga kirmagan.
+Daraxtda kulrang OU larni faqat ko'rish mumkin, ular sozlamalardagi OU lar ro'yxatiga kirmagan.
 
 API ilovalari va audit log `data` volume da saqlanadi, uni zaxiralang. To'liq audit logni faylga olish: `docker compose cp panel:/data/audit.log .`
 
@@ -103,13 +114,13 @@ Sabab deyarli doim `docker compose logs panel` da ko'rinadi.
 
 | Belgi | Sabab va yechim |
 |---|---|
-| `Keytab o'qilmadi` | Fayl yo'q yoki egasi `10001` emas |
-| `Server not found in Kerberos database` | `DC_HOSTS` DC ning haqiqiy FQDN i emas |
+| Sozlash sahifasi "Panel qulflangan" deydi | Server qayta ishga tushgan: master-parolni kiriting |
+| `Server not found in Kerberos database` | Sozlamadagi DC nomi uning haqiqiy to'liq nomi emas |
 | `Clock skew` yoki "vaqti mos emas" | NTP ni sozlang |
-| `Client ... not found in Kerberos database` | `PANEL_HOST` skriptdagi `-PanelHost` dan farq qiladi |
-| `Preauthentication failed` yoki "keytab mos emas" | Skript qayta ishlatilgan: yangi keytab ni ko'chirib, panelni restart qiling |
+| `Client ... not found in Kerberos database` | Keytab boshqa domen yoki o'chirilgan akkaunt uchun yaratilgan |
+| `Preauthentication failed` yoki "keytab mos emas" | Skript qayta ishlatilgan: yangi keytab ni **Sozlamalar** da yuklang |
 | `Cannot contact any KDC` | DC ga 88-port yopiq yoki DNS ishlamayapti |
-| "servis akkauntga bu OU da huquq berilmagan" | OU `.env` da bor, lekin skript uni bilmaydi |
+| "servis akkauntga bu OU da huquq berilmagan" | OU sozlamada bor, lekin skript unga huquq bermagan |
 | "guruhiga a'zo emassiz" | Userni `AD-Panel-Admins` ga qo'shing |
 
 ## Litsenziya

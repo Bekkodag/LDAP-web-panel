@@ -23,6 +23,7 @@ ENGLISH = {
     "partially_created": "Active Directory refused the new user's settings. A disabled user may be left behind.",
     "directory_error": "Active Directory rejected the request.",
     "directory_unavailable": "Active Directory is not reachable.",
+    "not_ready": "The panel is not configured or is locked. An administrator must open its setup page.",
     "internal_error": "Internal error.",
 }
 

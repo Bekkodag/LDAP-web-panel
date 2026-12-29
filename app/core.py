@@ -1,27 +1,80 @@
 """Panel va API uchun umumiy holat: sozlamalar, AD, audit, cheklovlar."""
+import base64
 import logging
+import os
+import secrets
+import shutil
+import tempfile
 
 import ldap
 from fastapi import Request
 
-from . import config, kerberos
+from . import config, kerberos, tls
 from .apps import Apps
 from .audit import Audit
 from .directory import Connection, Directory, Entry
 from .errors import PanelError
 from .sessions import LoginLimiter, RateLimiter, Sessions
+from .vault import Vault, WrongPassword
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("adpanel")
 
-settings = config.load()
-kerberos.configure(settings)
-directory = Directory(settings)
-audit = Audit(settings.audit_file)
-apps = Apps(settings.apps_file)
-sessions = Sessions(settings.idle_minutes * 60, settings.max_hours * 3600)
-limiter = LoginLimiter(settings.login_attempts)
-api_rate = RateLimiter(settings.api_rate)
+DATA_DIR = os.environ.get("DATA_DIR", "/data")
+MASTER_FILE = os.environ.get("MASTER_PASSWORD_FILE", "/run/adpanel/master-password")
+
+os.makedirs(DATA_DIR, exist_ok=True)
+vault = Vault(f"{DATA_DIR}/settings.enc")
+audit = Audit(f"{DATA_DIR}/audit.log")
+apps = Apps(f"{DATA_DIR}/apps.db")
+sessions = Sessions(30 * 60, 8 * 3600)
+limiter = LoginLimiter(4)
+api_rate = RateLimiter(300)
+setup_code = secrets.token_hex(8)
+
+# Sozlamalar ochilguncha None. Boshqa modullar bularni har safar core.settings deb o'qiydi.
+settings: config.Settings | None = None
+directory: Directory | None = None
+_runtime: str | None = None
+
+
+def state() -> str:
+    """setup: hali sozlanmagan, locked: master-parol kerak, ready: ishlayapti."""
+    return "ready" if settings else "locked" if vault.exists() else "setup"
+
+
+def activate(values: dict, keytab: bytes) -> None:
+    """Sozlamalarni ishga tushiradi. Keytab faqat xotiradagi /tmp ga (konteynerda tmpfs) yoziladi."""
+    global settings, directory, _runtime
+    folder = tempfile.mkdtemp(prefix="adpanel-")
+    path = f"{folder}/keytab"
+    with open(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), "wb") as f:
+        f.write(keytab)
+    new = config.build(values, path)
+    kerberos.configure(new, folder)
+    old, _runtime = _runtime, folder
+    settings, directory = new, Directory(new)
+    sessions.configure(new.idle_minutes * 60, new.max_hours * 3600)
+    limiter.per_user, api_rate.per_minute = new.login_attempts, new.api_rate
+    tls.use(DATA_DIR, new.service_principal.split("/", 1)[1].split("@")[0])
+    if old:
+        shutil.rmtree(old, ignore_errors=True)
+
+
+def start() -> None:
+    """Ishga tushganda: qulfni fayldagi parol bilan ochadi yoki nima qilish kerakligini logga yozadi."""
+    if state() == "setup":
+        log.warning("Panel sozlanmagan. Brauzerda /setup ni oching. Sozlash kodi: %s", setup_code)
+    elif os.path.isfile(MASTER_FILE):
+        try:
+            with open(MASTER_FILE, encoding="utf-8") as f:
+                content = vault.load(f.read().rstrip("\r\n"))
+            activate(content["values"], base64.b64decode(content["keytab"]))
+            log.info("Sozlamalar master-password fayli bilan ochildi")
+        except (WrongPassword, OSError, PanelError) as exc:
+            log.error("master-password fayli bilan ochilmadi (%s). Brauzerda /setup ni oching.", type(exc).__name__)
+    else:
+        log.warning("Panel qulflangan. Brauzerda /setup ni ochib, master-parolni kiriting.")
 
 
 def client_ip(request: Request) -> str:

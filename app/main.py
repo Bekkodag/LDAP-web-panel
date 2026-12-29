@@ -12,16 +12,16 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException
 
-from . import api
+from . import api, core, setup
 from .apps import SCOPES, App
-from .core import apps, audit, audited, client_ip, directory, ldap_problem, log, sessions, settings, verify_login
+from .core import apps, audit, audited, client_ip, ldap_problem, log, sessions, verify_login
 from .directory import is_within
 from .errors import ENGLISH, PanelError
 from .sessions import Session
 
 COOKIE = "__Host-adpanel"
 STATIC = Path(__file__).parent / "static"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
        "form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 # Swagger UI sahifaga inline style qo'yadi, shuning uchun faqat /docs da yumshatilgan
@@ -32,13 +32,18 @@ app = FastAPI(
     description="Manage Active Directory users from your own system. Send the application's API key as "
                 "`Authorization: Bearer adp_...`. Call it from your backend only, never from a browser or mobile app.")
 app.include_router(api.router)
+app.include_router(setup.router)
 
 
 @app.middleware("http")
 async def headers(request: Request, call_next):
-    response = await call_next(request)
+    path = request.url.path
+    if core.settings is None and path.startswith("/api/") and not path.startswith(("/api/setup/", "/api/v1/openapi.json")):
+        response = failure(request, PanelError("Panel hali sozlanmagan yoki qulflangan.", 503, "not_ready"))
+    else:
+        response = await call_next(request)
     response.headers.update({
-        "Content-Security-Policy": DOCS_CSP if request.url.path == "/docs" else CSP,
+        "Content-Security-Policy": DOCS_CSP if path == "/docs" else CSP,
         "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
         "Strict-Transport-Security": "max-age=31536000", "Cache-Control": "no-store",
     })
@@ -129,20 +134,20 @@ class NewUser(BaseModel):
 
 def me_payload(session: Session) -> dict:
     return {"username": session.username, "display_name": session.display_name, "csrf": session.csrf,
-            "base_dn": settings.base_dn, "managed_ous": settings.managed_ous,
-            "domain": settings.realm.lower(), "upn_suffix": settings.upn_suffix}
+            "base_dn": core.settings.base_dn, "managed_ous": core.settings.managed_ous,
+            "domain": core.settings.realm.lower(), "upn_suffix": core.settings.upn_suffix}
 
 
 @app.post("/api/login", include_in_schema=False)
 def login(body: LoginBody, request: Request, response: Response):
     ip, typed = client_ip(request), body.username.strip()
     try:
-        with directory.connect() as ad:
+        with core.directory.connect() as ad:
             entry = verify_login(ad, typed, body.password, f"ip:{ip}", 30)
             if entry is None:
                 raise PanelError("Login yoki parol noto'g'ri.", 401)
             if not ad.is_panel_admin(entry.dn):
-                raise PanelError(f"Sizda ruxsat yo'q: {settings.admin_group} guruhiga a'zo emassiz.", 403)
+                raise PanelError(f"Sizda ruxsat yo'q: {core.settings.admin_group} guruhiga a'zo emassiz.", 403)
     except PanelError as exc:
         audit.write(typed, "login", "", "rad etildi", ip, exc.message)
         raise
@@ -168,13 +173,13 @@ def me(session: Session = Depends(current)):
 
 @app.get("/api/tree", include_in_schema=False)
 def tree(dn: str, _: Session = Depends(current)):
-    with directory.connect() as ad:
+    with core.directory.connect() as ad:
         return ad.tree(dn)
 
 
 @app.get("/api/objects", include_in_schema=False)
 def objects(dn: str, _: Session = Depends(current)):
-    with directory.connect() as ad:
+    with core.directory.connect() as ad:
         return ad.objects(dn)
 
 
@@ -183,19 +188,19 @@ def search(q: str, _: Session = Depends(current)):
     q = q.strip()
     if not 2 <= len(q) <= 100:
         raise PanelError("Qidiruv uchun kamida 2 belgi yozing.")
-    with directory.connect() as ad:
+    with core.directory.connect() as ad:
         return ad.find(q)
 
 
 @app.get("/api/object", include_in_schema=False)
 def details(dn: str, session: Session = Depends(current)):
-    with directory.connect() as ad:
+    with core.directory.connect() as ad:
         return ad.details(dn, session.dn)
 
 
 @app.get("/api/password-policy", include_in_schema=False)
 def policy(_: Session = Depends(current)):
-    with directory.connect() as ad:
+    with core.directory.connect() as ad:
         return ad.password_policy()
 
 
@@ -265,7 +270,7 @@ def create_app(body: NewApp, request: Request, session: Session = Depends(writer
         except ValueError:
             raise PanelError(f"IP yoki tarmoq noto'g'ri: {text}") from None
     for ou in body.ous:
-        if not any(is_within(ou, m) for m in settings.managed_ous):
+        if not any(is_within(ou, m) for m in core.settings.managed_ous):
             raise PanelError(f"Bu OU ni panel boshqarmaydi: {ou}", 403, "ou_not_allowed")
 
     def work(ad):
@@ -292,12 +297,17 @@ def revoke_app(app_id: str, request: Request, session: Session = Depends(writer)
 
 @app.get("/healthz", include_in_schema=False)
 def healthz():
-    return {"ok": True}
+    return {"ok": True, "state": core.state()}
 
 
 @app.get("/docs", include_in_schema=False)
 def docs():
     return FileResponse(STATIC / "docs.html")
+
+
+@app.get("/setup", include_in_schema=False)
+def setup_page():
+    return FileResponse(STATIC / "setup.html")
 
 
 @app.get("/", include_in_schema=False)
