@@ -67,8 +67,11 @@ def probe(values: dict, keytab: bytes, password: str = "") -> None:
                 kerberos.check_keytab(settings)
             except gssapi.exceptions.GSSError as exc:
                 log.error("Keytab tekshiruvi: %s", exc)
-                raise PanelError("Panel manzili keytab'ga mos emas: u setup-ad.ps1 dagi -PanelHost bilan "
-                                 "bir xil bo'lsin.") from None
+                known = kerberos.keytab_hosts(path)
+                if known and settings.panel_host not in known:
+                    raise PanelError(f"Panel manzili keytab'ga mos emas: keytab '{', '.join(known)}' uchun yaratilgan, "
+                                     "shu nomni yozing.") from None
+                raise PanelError(f"Panel manzili to'g'ri, lekin AD bergan ticket keytab bilan ochilmadi: {exc}") from None
             if not ad.admin_group():
                 raise PanelError(f"AD da '{settings.admin_group}' guruhi topilmadi.")
             for ou in settings.managed_ous:

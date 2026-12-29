@@ -151,6 +151,29 @@ def check_password(settings: Settings, sam: str, password: str) -> bool:
     return confirmed.lower() == principal.lower()
 
 
+def keytab_hosts(path: str) -> list[str]:
+    """Keytab ichidagi HTTP/<nom> lar. Format: MIT keytab 0x0502, uzunligi bilan yozilgan qatorlar."""
+    with open(path, "rb") as f:
+        data = f.read()
+    found, pos = set(), 2
+    try:
+        while pos + 4 <= len(data):
+            size = int.from_bytes(data[pos:pos + 4], "big", signed=True)
+            pos += 4
+            if size > 0:
+                count, at, parts = int.from_bytes(data[pos:pos + 2], "big"), pos + 2, []
+                for _ in range(count + 1):  # avval realm, keyin nom qismlari
+                    length = int.from_bytes(data[at:at + 2], "big")
+                    parts.append(data[at + 2:at + 2 + length].decode())
+                    at += 2 + length
+                if count == 2 and parts[1].upper() == "HTTP":
+                    found.add(parts[2].lower())
+            pos += abs(size)
+    except UnicodeDecodeError:
+        return []
+    return sorted(found)
+
+
 def check_keytab(settings: Settings) -> None:
     """Panel o'ziga ticket olib, uni keytab bilan ocha olishini tekshiradi (SPN va kalit mosligi)."""
     client = gssapi.SecurityContext(name=_principal(settings.service_principal), usage="initiate", mech=KRB5)

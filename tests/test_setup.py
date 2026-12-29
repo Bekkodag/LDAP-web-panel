@@ -70,7 +70,7 @@ def test_create_lock_unlock(blank):
 @pytest.mark.parametrize("change,text", [
     ({"code": "xato"}, "kodi noto'g'ri"), ({"master_password": "qisqa"}, "12 belgi"), ({"keytab": "YWJj"}, "keytab fayli emas"),
     ({"values": FULL | {"dc_hosts": ["yoq.test.local"]}}, "389-portiga ulanib bo'lmadi"),
-    ({"values": FULL | {"panel_host": "boshqa.test.local"}}, "Panel manzili keytab'ga mos emas"),
+    ({"values": FULL | {"panel_host": "boshqa.test.local"}}, "keytab 'panel.test.local' uchun"),
     ({"values": FULL | {"admin_group": "Yoq-Guruh"}}, "guruhi topilmadi"),
     ({"values": FULL | {"managed_ous": ["OU=Yoq,DC=test,DC=local"]}}, "OU topilmadi")])
 def test_create_refused(blank, change, text):
