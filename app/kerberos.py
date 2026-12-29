@@ -24,7 +24,7 @@ _REVOKED = 18
 _EXPIRED = 23
 _SKEW = 37
 _lock = threading.Lock()
-_ticket = {"folder": "", "until": 0.0}
+_ticket = {"folder": "", "until": 0.0, "rejected": False}
 
 
 def write_config(settings: Settings, path: str) -> None:
@@ -56,7 +56,7 @@ def configure(settings: Settings, folder: str) -> None:
     write_config(settings, path)
     os.environ["KRB5_CONFIG"] = path
     os.environ["KRB5RCACHENAME"] = "none:"
-    _ticket.update(folder=folder, until=0.0)
+    _ticket.update(folder=folder, until=0.0, rejected=False)
     if settings.read_only:
         os.environ.pop("KRB5_CLIENT_KTNAME", None)
         return
@@ -69,6 +69,11 @@ def _acquire(settings: Settings, sam: str, password: str) -> gssapi.Credentials:
         _principal(f"{_escape(sam)}@{settings.realm}"), password.encode(), usage="initiate", mechs=[KRB5]).creds)
 
 
+def _rejected() -> PanelError:
+    return PanelError("AD panel akkauntining parolini qabul qilmadi. Sozlamalar sahifasida yangi parolni kiriting.", 503,
+                      "directory_unavailable")
+
+
 def refresh(settings: Settings) -> None:
     """Sinov rejimida servis ticketini parol bilan oladi va muddati tugashidan oldin yangilaydi."""
     if not settings.read_only:
@@ -76,6 +81,8 @@ def refresh(settings: Settings) -> None:
     with _lock:
         if time.monotonic() < _ticket["until"]:
             return
+        if _ticket["rejected"]:
+            raise _rejected()
         try:
             creds = _acquire(settings, settings.service_user, settings.service_password)
             cache = f"MEMORY:{_ticket['folder']}-{secrets.token_hex(4)}"
@@ -84,6 +91,9 @@ def refresh(settings: Settings) -> None:
         except gssapi.exceptions.GSSError as exc:
             log.error("Servis akkaunt ticket ololmadi: %s", exc)
             _ticket["until"] = 0.0
+            if _krb_code(exc) in _BAD_LOGIN | {_EXPIRED}:
+                _ticket["rejected"] = True  # eski parol bilan qayta urinish akkauntni AD da bloklab qo'yadi
+                raise _rejected() from exc
             raise PanelError("AD ga ulanib bo'lmadi. Server logini ko'ring.", 503, "directory_unavailable") from exc
         os.environ["KRB5CCNAME"] = cache
         _ticket["until"] = time.monotonic() + lifetime / 2

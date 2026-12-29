@@ -21,7 +21,7 @@ from .sessions import Session
 
 COOKIE = "__Host-adpanel"
 STATIC = Path(__file__).parent / "static"
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
        "form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 # Swagger UI sahifaga inline style qo'yadi, shuning uchun faqat /docs da yumshatilgan

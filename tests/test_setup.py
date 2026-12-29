@@ -190,6 +190,21 @@ def test_read_only_ticket_is_renewed(blank):
     assert login("oddiy")[1].status_code == 200 and os.environ["KRB5CCNAME"] != before
 
 
+def test_read_only_stale_password_is_tried_once(blank, monkeypatch):
+    """Parol AD da almashsa, panel eskisi bilan qayta-qayta urinib akkauntni bloklamasin."""
+    from app import kerberos
+    tries, real = [], kerberos._acquire
+    monkeypatch.setattr(kerberos, "_acquire", lambda *a: (tries.append(1), real(*a))[1])
+    assert create_read_only(blank, service_password="eski-parol", force=True).status_code == 200
+    for _ in range(3):
+        r = login("oddiy")[1]
+        assert r.status_code == 503 and "yangi parolni kiriting" in r.json()["error"]
+    assert len(tries) == 1
+    opened(blank)
+    assert blank.post("/api/setup/save", json={"values": READ_ONLY, "service_password": PW}).status_code == 200
+    assert login("oddiy")[1].status_code == 200
+
+
 @pytest.mark.parametrize("change,text", [
     ({"service_password": "xato-parol"}, "login yoki parol noto'g'ri"), ({"service_password": None}, "parolini kiriting"),
     ({"values": READ_ONLY | {"service_user": "yoqbunday"}}, "login topilmadi"),
