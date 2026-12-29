@@ -511,8 +511,8 @@ function askApp(a, action) {
 
 async function loadUsers() {
   const data = await api("/api/panel-users");
-  $("users-help").textContent = `Ro'yxat AD guruhlaridan olinadi: ${data.admin_group} a'zolari superadmin` +
-    (data.viewer_group ? `, ${data.viewer_group} a'zolari kuzatuvchi.` : ".") + " Odam qo'shish yoki chiqarish uchun AD da guruhni o'zgartiring.";
+  const from = (role) => data.access.filter((a) => a.role === role).map((a) => `${a.name} (${KINDS[a.kind]})`).join(", ") || "yo'q";
+  $("users-help").textContent = `Superadmin: ${from("superadmin")}. Kuzatuvchi: ${from("viewer")}. O'zgartirish: Sozlamalar.`;
   $("users-rows").replaceChildren(...data.items.map((u) => {
     const actions = el("td");
     if (u.totp && u.login !== me.username) {

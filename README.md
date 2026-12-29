@@ -63,7 +63,15 @@ Skript to'rtta ish qiladi:
 
 API orqali user ma'lumotlari va guruhlarni o'zgartirish kerak bo'lsa, buyruqqa `-EnableApi` qo'shing.
 
-Birinchi marta ishchi OU emas, alohida test OU bilan boshlang. OU larni keyin qo'shish uchun skriptni to'liq ro'yxat bilan qayta ishga tushiring: `-ManagedOU "OU=A,...","OU=B,..."`. Har safar yangi keytab yaratiladi, eskisi ishlamay qoladi.
+Birinchi marta ishchi OU emas, alohida test OU bilan boshlang.
+
+**OU ni keyin qo'shish.** Skriptni `-GrantOnly` bilan ishga tushiring, u faqat huquq beradi, keytab o'zgarmaydi. Keyin OU ni panelning **Sozlamalar** sahifasida belgilang:
+
+```powershell
+.\setup-ad.ps1 -GrantOnly -EnableApi -ManagedOU "OU=Buxgalteriya,DC=domain,DC=local"
+```
+
+`-GrantOnly` siz qayta ishga tushirilsa, yangi keytab yaratiladi va eskisi ishlamay qoladi.
 
 ## 2. Panelni ishga tushirish (Linux serverda)
 
@@ -76,7 +84,7 @@ docker compose logs panel       # sozlash kodi shu yerda
 `.env` fayli yo'q, hamma narsa brauzerda kiritiladi. `https://panel.domain.local` ni oching, sozlash sahifasi o'zi chiqadi:
 
 1. Logdagi **sozlash kodini** yozing. U panelni sizdan oldin birov sozlab qo'yishidan saqlaydi.
-2. Domen, DC nomi, panel manzili va OU larni kiriting, `adpanel.keytab` faylini yuklang.
+2. Domen, DC nomi va panel manzilini kiriting, `adpanel.keytab` faylini yuklang. Superadminlar, kuzatuvchilar va OU larni **AD dan tanlash** tugmasi bilan daraxtdan belgilang.
 3. **Master-parol** o'ylab toping (kamida 12 belgi) va parol menejerida saqlang.
 4. **Tekshirish va saqlash** ni bosing. Panel avval AD ga ulanib ko'radi va xato bo'lsa, sababini aytadi.
 
@@ -105,24 +113,17 @@ Sertifikat berilmasa, panel o'zi self-signed sertifikat yaratadi va brauzer ogoh
 
 ## Rollar va TOTP
 
-Panelga kim kirishini AD guruhlari belgilaydi, ichma-ich guruhlar ham hisobga olinadi. User o'z OU sida qoladi.
+Panelga kim kirishini **Sozlamalar** da AD daraxtidan tanlaysiz: OU, guruh yoki alohida user. Guruh tanlansa, ichma-ich guruhlar ham, OU tanlansa, ichidagi OU lar ham hisobga olinadi. Boshida `AD-Panel-Admins` va `AD-Panel-Viewers` guruhlari belgilangan. OU ga user qo'sha oladigan har kim panelga ham odam kirita oladi, shuning uchun superadminlarni guruh yoki user bo'yicha tanlang.
 
-| | Superadmin (`AD-Panel-Admins`) | Kuzatuvchi (`AD-Panel-Viewers`) |
+| | Superadmin | Kuzatuvchi |
 |---|---|---|
 | Daraxt, qidiruv, user ma'lumoti, jurnal | Ha | Ha |
 | User yaratish, disable, enable | Ha | Yo'q |
 | API ilovalari, kirish huquqi ro'yxati | Ha | Yo'q |
 
-Guruhdan chiqarilgan odam panelda ko'pi bilan bir daqiqa qoladi. Sozlamalar sahifasi rolga emas, master-parolga bog'liq.
+Ruxsati olingan odam panelda ko'pi bilan bir daqiqa qoladi. Sozlamalar sahifasi rolga emas, master-parolga bog'liq.
 
 **TOTP** (telefondagi 6 xonali kod) ixtiyoriy. **Sozlamalar** da uni superadminlarga yoki hammaga majburiy qilish mumkin. Telefon yo'qolsa, boshqa superadmin **Kirish huquqi** da **TOTP ni tiklash** ni bosadi. Boshqa superadmin bo'lmasa, serverda: `docker compose exec panel python -m app.totp reset LOGIN`
-
-Eski versiyadan o'tganda kuzatuvchilar guruhini DC da qo'lda yarating, skriptni qayta ishlatish shart emas:
-
-```powershell
-New-ADGroup -Name "AD-Panel-Viewers" -GroupScope Global -Path "OU=Servis,DC=domain,DC=local"
-Add-ADGroupMember "AD-Panel-Viewers" -Members LOGIN
-```
 
 ## Kundalik ish
 
@@ -134,7 +135,7 @@ Add-ADGroupMember "AD-Panel-Viewers" -Members LOGIN
 | User topish | Yuqoridagi qidiruv, butun domen bo'yicha |
 | Kim nima qilgani | **Jurnal** (oxirgi 200 ta) |
 | Boshqa tizimni ulash | **API**, **Yangi ilova** ([docs/API.md](docs/API.md)) |
-| Panelga odam qo'shish | AD da `AD-Panel-Admins` yoki `AD-Panel-Viewers` guruhiga qo'shing. Ro'yxat: **Kirish huquqi** |
+| Panelga odam qo'shish | Tanlangan guruhga AD da qo'shing yoki **Sozlamalar** da userni belgilang. Ro'yxat: **Kirish huquqi** |
 | TOTP yoqish | **TOTP** tugmasi, har kim o'zi uchun |
 
 Daraxtda kulrang OU larni faqat ko'rish mumkin, ular sozlamalardagi OU lar ro'yxatiga kirmagan.
@@ -154,7 +155,8 @@ Sabab deyarli doim `docker compose logs panel` da ko'rinadi.
 | `Preauthentication failed` yoki "keytab mos emas" | Skript qayta ishlatilgan: yangi keytab ni **Sozlamalar** da yuklang |
 | `Cannot contact any KDC` | DC ga 88-port yopiq yoki DNS ishlamayapti |
 | "servis akkauntga bu OU da huquq berilmagan" | OU sozlamada bor, lekin skript unga huquq bermagan |
-| "kirish ruxsati yo'q" | Userni `AD-Panel-Admins` yoki `AD-Panel-Viewers` ga qo'shing |
+| "kirish ruxsati yo'q" | Userni **Sozlamalar** da superadmin yoki kuzatuvchi qilib belgilang |
+| "bu OU larda huquq berilmagan" | DC da skriptni shu OU bilan, `-GrantOnly` qo'shib ishga tushiring |
 | TOTP kodi doim noto'g'ri | Telefon va server vaqtini tekshiring |
 
 ## Litsenziya

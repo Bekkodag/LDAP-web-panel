@@ -34,7 +34,7 @@ Uch holat bor: sozlanmagan (server logidagi kod kerak), qulflangan (master-parol
 
 **Sinov rejimi.** Keytab o'rniga oddiy AD akkaunt va parol bilan ham ulanish mumkin. Keytab bo'lmagani uchun panel boshqa userning ticketini tekshira olmaydi, shu sabab unga faqat sozlamadagi akkaunt kiradi. Boshqariladigan OU lar ro'yxati bo'sh bo'ladi va har qanday o'zgartirish rad etiladi.
 
-**Kirish.** Panel userni AD dan topadi va parolini Kerberos orqali tekshiradi. Parol DC ga yuborilmaydi. Olingan ticket panelning o'z keytab'i bilan ochiladi, shuning uchun soxta KDC panelni alday olmaydi. Keyin `AD-Panel-Admins` yoki `AD-Panel-Viewers` a'zoligi tekshiriladi, guruh ichidagi guruhlar ham hisobga olinadi.
+**Kirish.** Panel userni AD dan topadi va parolini Kerberos orqali tekshiradi. Parol DC ga yuborilmaydi. Olingan ticket panelning o'z keytab'i bilan ochiladi, shuning uchun soxta KDC panelni alday olmaydi. Keyin roli aniqlanadi: sozlamada tanlangan OU, guruh (ichma-ich va asosiy guruh ham) yoki userlar bo'yicha. Tanlanganlar `objectGUID` bilan saqlanadi, AD da ko'chirilsa yoki nomi o'zgarsa ham topiladi.
 
 **AD amallari.** Hamma o'qish va yozish `svc-adpanel` nomidan bajariladi. DC loglarida ham shu akkaunt ko'rinadi, amalni qaysi odam qilgani panelning audit logida turadi.
 
@@ -54,7 +54,7 @@ Uch holat bor: sozlanmagan (server logidagi kod kerak), qulflangan (master-parol
 - Audit logga avval "boshlandi", keyin natija yoziladi. Logga yozib bo'lmasa, amal bajarilmaydi. Parollar yozilmaydi.
 - 15 daqiqada bitta login uchun 4 ta urinish. Buni AD dagi lockout chegarasidan kichik qilib qo'ying.
 - API kaliti 256 bit tasodifiy, faqat SHA-256 xeshi saqlanadi. Almashtirilgan yoki o'chirilgan kalit shu zahoti ishlamay qoladi.
-- API ilovasi panel administratorlariga tegmaydi: aks holda ularning parolini almashtirib, panelga kirib olishi mumkin edi. Administrator huquqi beradigan guruhlar ham yopiq.
+- API ilovasi panel administratorlariga tegmaydi: aks holda ularning parolini almashtirib, panelga kirib olishi mumkin edi. Administrator huquqi yoki panelga kirish beradigan guruhlar ham yopiq, superadminlar OU sida ilova user yarata olmaydi.
 - Sessiya 30 daqiqa harakatsizlikdan yoki 8 soatdan keyin tugaydi, panel restart bo'lsa yoki sozlamalar o'zgarsa ham.
 - Master-parolni 15 daqiqada bitta IP dan 5 marta xato kiritish mumkin. Uni bilgan odam panelni to'liq boshqaradi: admin guruhini ham o'zgartira oladi.
 - Konteyner root emas va fayl tizimi faqat o'qish uchun.

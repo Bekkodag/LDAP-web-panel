@@ -22,7 +22,7 @@ from .sessions import Session
 
 COOKIE = "__Host-adpanel"
 STATIC = Path(__file__).parent / "static"
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
        "form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 # Swagger UI sahifaga inline style qo'yadi, shuning uchun faqat /docs da yumshatilgan
@@ -199,7 +199,7 @@ def login(body: LoginBody, request: Request, response: Response):
                 raise PanelError("Login yoki parol noto'g'ri.", 401)
             role = ad.role(entry.dn)
             if role is None:
-                raise PanelError("Sizda panelga kirish ruxsati yo'q. Administrator sizni panel guruhiga qo'shishi kerak.", 403)
+                raise PanelError("Sizda panelga kirish ruxsati yo'q. Superadmin sizga Sozlamalar da ruxsat berishi kerak.", 403)
         enabled = entry.guid in core.totp.enabled()
         if enabled and not body.code.strip():
             return {"code_required": True}
@@ -308,7 +308,7 @@ def audit_tail(_: Session = Depends(current)):
 def change(request: Request, session: Session, action: str, target: str, work):
     """Ruxsatni AD dan qayta tekshiradi, keyin amalni jurnal bilan bajaradi."""
     def checked(ad):
-        if not ad.is_panel_admin(session.dn):
+        if ad.role(session.dn) != "superadmin":
             sessions.drop(request.cookies.get(COOKIE))
             raise PanelError("Panelga ruxsatingiz olib tashlangan.", 401)
         return work(ad)
@@ -339,8 +339,10 @@ def enable_user(body: DnBody, request: Request, session: Session = Depends(write
 def panel_users(_: Session = Depends(superadmin)):
     with core.directory.connect() as ad:
         users = ad.panel_users()
+        access = [{"name": e.get("name"), "dn": e.dn, "kind": e.kind, "role": role}
+                  for role in ("superadmin", "viewer") for e in ad.access(role)]
     enabled = core.totp.enabled()
-    return {"admin_group": core.settings.admin_group, "viewer_group": core.settings.viewer_group,
+    return {"access": access,
             "items": [{k: v for k, v in u.items() if k != "guid"} | {"totp": u["guid"] in enabled} for u in users]}
 
 

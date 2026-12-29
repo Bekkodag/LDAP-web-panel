@@ -1,6 +1,6 @@
 """Yangi sozlamalarni saqlashdan oldin sinash. Alohida jarayonda ishlaydi: Kerberos muhiti panelnikiga aralashmasin.
 
-stdin: {"values": {...}, "keytab": "base64", "password": "..."}, stdout: {"error": "..." yoki null}
+stdin: {"values": {...}, "keytab": "base64", "password": "...", "browse": {...}}, stdout: {"error": "..." yoki null, "result": ...}
 """
 import base64
 import json
@@ -72,36 +72,73 @@ def probe(values: dict, keytab: bytes, password: str = "") -> None:
                     raise PanelError(f"Panel manzili keytab'ga mos emas: keytab '{', '.join(known)}' uchun yaratilgan, "
                                      "shu nomni yozing.") from None
                 raise PanelError(f"Panel manzili to'g'ri, lekin AD bergan ticket keytab bilan ochilmadi: {exc}") from None
-            if not ad.admin_group():
-                raise PanelError(f"AD da '{settings.admin_group}' guruhi topilmadi.")
-            custom = settings.viewer_group and settings.viewer_group != config.DEFAULTS["viewer_group"]
-            if custom and not ad.viewer_group():  # odatdagi guruh keyin yaratilsa ham bo'ladi
-                raise PanelError(f"AD da '{settings.viewer_group}' guruhi topilmadi.")
+            for role, name, picked in (("superadmin", settings.admin_group, "admins"), ("viewer", settings.viewer_group, "viewers")):
+                found = ad.access(role)
+                optional = role == "viewer" and name == config.DEFAULTS["viewer_group"]  # keyin yaratilsa ham bo'ladi
+                if name and not optional and name.lower() not in [(e.get("sAMAccountName") or "").lower() for e in found]:
+                    raise PanelError(f"AD da '{name}' guruhi topilmadi.")
+                gone = [e["name"] for e in values.get(picked, []) if e["guid"] not in [f.guid for f in found]]
+                if gone:
+                    raise PanelError(f"AD da topilmadi: {', '.join(gone)}. Uni ro'yxatdan olib tashlang.")
             for ou in settings.managed_ous:
                 try:
                     ad.read(ou, ["objectClass"])
                 except (PanelError, ldap.LDAPError):
                     raise PanelError(f"AD da bu OU topilmadi: {ou}") from None
+            denied = [ou for ou in settings.managed_ous if not ad.can_create_in(ou)]
+            if denied:
+                raise PanelError("AD da panelga bu OU larda huquq berilmagan: " + "; ".join(denied) +
+                                 ". DC da setup-ad.ps1 ni -GrantOnly bilan ishga tushiring.")
+
+
+def browse(values: dict, keytab: bytes, password: str, dn: str | None, text: str | None) -> dict:
+    """Sozlash sahifasidagi tanlash oynasi uchun: butun daraxt, bitta OU ichidagilar yoki qidiruv."""
+    connection = {k: values[k] for k in ("auth", "domain", "dc_hosts", "service_user")}
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "keytab")
+        Path(path).write_bytes(keytab)
+        settings = config.build(connection | {"panel_host": f"panel.{values['domain'].strip()}"}, path, password)
+        kerberos.configure(settings, folder)
+        with Directory(settings).connect() as ad:
+            if dn is None and text is None:
+                return ad.tree()
+            found = ad.find(text) if text is not None else ad.objects(dn)
+            return found | {"items": [i for i in found["items"] if i["kind"] in ("user", "group")]}
+
+
+def _call(request: dict, keytab: bytes) -> dict:
+    request = json.dumps(request | {"keytab": base64.b64encode(keytab).decode()})
+    try:
+        done = subprocess.run([sys.executable, "-m", "app.check"], input=request, capture_output=True, text=True,
+                              timeout=45, cwd=Path(__file__).parent.parent)
+        return json.loads(done.stdout)
+    except subprocess.TimeoutExpired:
+        return {"error": "DC 45 soniyada javob bermadi: DC nomi, DNS va portlarni tekshiring."}
+    except ValueError:
+        return {"error": "Tekshiruv kutilmaganda to'xtadi: " + done.stderr.strip()[-300:]}
 
 
 def run(values: dict, keytab: bytes, password: str = "") -> str | None:
     """Xato matnini yoki None qaytaradi."""
-    request = json.dumps({"values": values, "keytab": base64.b64encode(keytab).decode(), "password": password})
-    try:
-        done = subprocess.run([sys.executable, "-m", "app.check"], input=request, capture_output=True, text=True,
-                              timeout=45, cwd=Path(__file__).parent.parent)
-        return json.loads(done.stdout)["error"]
-    except subprocess.TimeoutExpired:
-        return "DC 45 soniyada javob bermadi: DC nomi, DNS va portlarni tekshiring."
-    except (ValueError, KeyError):
-        return "Tekshiruv kutilmaganda to'xtadi: " + done.stderr.strip()[-300:]
+    return _call({"values": values, "password": password}, keytab)["error"]
+
+
+def look(values: dict, keytab: bytes, password: str, dn: str | None, text: str | None) -> dict:
+    answer = _call({"values": values, "password": password, "browse": {"dn": dn, "text": text}}, keytab)
+    if answer["error"]:
+        raise PanelError(f"AD ga ulanib bo'lmadi. {answer['error']}", 400, "directory_error")
+    return answer["result"]
 
 
 if __name__ == "__main__":
     asked = json.load(sys.stdin)
-    error = None
+    answer = {"error": None}
     try:
-        probe(asked["values"], base64.b64decode(asked["keytab"]), asked["password"])
+        access = asked["values"], base64.b64decode(asked["keytab"]), asked["password"]
+        if "browse" in asked:
+            answer["result"] = browse(*access, **asked["browse"])
+        else:
+            probe(*access)
     except Exception as exc:  # noqa: BLE001 - har qanday xato sozlash sahifasida ko'rsatiladi
-        error = explain(exc, asked["values"].get("auth") == "password")
-    print(json.dumps({"error": error}))
+        answer = {"error": explain(exc, asked["values"].get("auth") == "password")}
+    print(json.dumps(answer))

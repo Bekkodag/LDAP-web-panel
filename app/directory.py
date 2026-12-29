@@ -119,12 +119,13 @@ class Entry:
 
     @property
     def guid(self) -> str:
-        return str(uuid.UUID(bytes_le=self.raw("objectGUID")))
+        raw = self.raw("objectGUID")
+        return str(uuid.UUID(bytes_le=raw)) if raw else ""
 
     def summary(self) -> dict:
         kind = self.kind
         return {
-            "dn": self.dn, "kind": kind, "name": self.get("name") or self.dn,
+            "dn": self.dn, "guid": self.guid, "kind": kind, "name": self.get("name") or self.dn,
             "login": self.get("sAMAccountName"), "description": self.get("description"),
             "disabled": self.disabled if kind in ("user", "computer") else None,
         }
@@ -174,6 +175,7 @@ class Connection:
     def __init__(self, settings: Settings, conn):
         self.s, self.c = settings, conn
         self._domain_sid = None
+        self._access: dict[str, list[Entry]] = {}
 
     # --- O'qish ---
 
@@ -256,6 +258,10 @@ class Connection:
 
     # --- Ruxsatlar ---
 
+    def can_create_in(self, ou: str) -> bool:
+        """Servis akkauntga bu OU da user yaratish huquqi berilganmi (AD o'zi hisoblab beradi)."""
+        return "user" in (c.lower() for c in self.read(ou, ["allowedChildClassesEffective"]).all("allowedChildClassesEffective"))
+
     def managed(self, dn: str) -> bool:
         return any(is_within(dn, ou) for ou in self.s.managed_ous)
 
@@ -267,55 +273,66 @@ class Connection:
         found = exact or found
         return found[0] if len(found) == 1 else None
 
-    def is_panel_admin(self, dn: str) -> bool:
-        """Guruh a'zoligi (ichma-ich guruhlar bilan) va akkaunt faolligi."""
-        user = self.read(dn, ["userAccountControl", "sAMAccountName"])
-        if self.s.read_only:
-            return not user.disabled and (user.get("sAMAccountName") or "").lower() == self.s.service_user.lower()
-        group = self.admin_group()
-        return bool(group) and not user.disabled and self._member_of(dn, [group])
+    def access(self, role: str) -> list[Entry]:
+        """Sozlamada shu rolga tanlangan OU, guruh va userlar. AD da topilmaganlari tushib qoladi."""
+        if role not in self._access:
+            name, guids = ((self.s.admin_group, self.s.admins) if role == "superadmin"
+                           else (self.s.viewer_group, self.s.viewers))
+            wanted = [f"(&(objectClass=group)(sAMAccountName={esc(name)}))"] if name else []
+            wanted += [f"(objectGUID={''.join(f'\\{b:02x}' for b in uuid.UUID(g).bytes_le)})" for g in guids]
+            self._access[role] = self.search(self.s.base_dn, ldap.SCOPE_SUBTREE, f"(|{''.join(wanted)})",
+                                             [*LIST_ATTRS, "objectSid"])[0] if wanted else []
+        return self._access[role]
+
+    def has_role(self, dn: str, role: str) -> bool:
+        chosen = self.access(role)
+        if any(is_within(dn, e.dn) if e.kind in ("ou", "container") else norm_dn(dn) == norm_dn(e.dn) for e in chosen):
+            return True
+        groups = [e.dn for e in chosen if e.kind == "group"]
+        if not groups:
+            return False
+        if self._member_of(dn, groups):
+            return True
+        # Domain Users kabi asosiy guruh memberOf da ko'rinmaydi
+        primary = self.read(dn, ["primaryGroupID"]).int("primaryGroupID")
+        found = self.search(self.s.base_dn, ldap.SCOPE_SUBTREE, f"(objectSid={self._domain()}-{primary})", ["name"])[0] if primary else []
+        return any(norm_dn(g.dn) in map(norm_dn, groups) or self._member_of(g.dn, groups) for g in found)
 
     def role(self, dn: str) -> str | None:
         """Panel roli: superadmin, viewer yoki None (kira olmaydi)."""
-        if self.is_panel_admin(dn):
-            return "superadmin"
-        group = None if self.s.read_only else self.viewer_group()
-        if group and not self.read(dn, ["userAccountControl"]).disabled and self._member_of(dn, [group]):
-            return "viewer"
-        return None
+        user = self.read(dn, ["userAccountControl", "sAMAccountName"])
+        if user.disabled:
+            return None
+        if self.s.read_only:
+            return "superadmin" if (user.get("sAMAccountName") or "").lower() == self.s.service_user.lower() else None
+        return next((role for role in ("superadmin", "viewer") if self.has_role(dn, role)), None)
 
     def panel_users(self) -> list[dict]:
         """Panelga kira oladiganlar, ichma-ich guruhlar bilan."""
         found: dict[str, dict] = {}
-        for role, group in (("viewer", self.viewer_group()), ("superadmin", self.admin_group())):
-            if group:
-                entries, _ = self.search(self.s.base_dn, ldap.SCOPE_SUBTREE,
-                                         f"(&{USERS}(memberOf:{IN_CHAIN}:={esc(group)}))", LIST_ATTRS)
-                found |= {e.guid: {**e.summary(), "guid": e.guid, "role": role} for e in entries}
+        for role in ("viewer", "superadmin"):
+            for e in self.access(role):
+                base, flt = self.s.base_dn, USERS
+                if e.kind == "group":
+                    rid = e.sid.rsplit("-", 1)[-1]
+                    flt = f"(&{USERS}(|(memberOf:{IN_CHAIN}:={esc(e.dn)})(primaryGroupID={rid})))"
+                else:
+                    base = e.dn
+                users, _ = self.search(base, ldap.SCOPE_SUBTREE, flt, LIST_ATTRS)
+                found |= {u.guid: {**u.summary(), "role": role} for u in users}
         return sorted(found.values(), key=lambda u: (u["role"], u["name"].lower()))
-
-    def admin_group(self) -> str | None:
-        dn = self._group(self.s.admin_group)
-        if not dn:
-            log.error("Admin guruhi topilmadi: %s", self.s.admin_group)
-        return dn
-
-    def viewer_group(self) -> str | None:
-        return self._group(self.s.viewer_group) if self.s.viewer_group else None
-
-    def _group(self, name: str) -> str | None:
-        groups, _ = self.search(self.s.base_dn, ldap.SCOPE_SUBTREE,
-                                f"(&(objectClass=group)(sAMAccountName={esc(name)}))", ["name"], limit=2)
-        return groups[0].dn if len(groups) == 1 else None
 
     def _member_of(self, dn: str, group_dns: list[str]) -> bool:
         flt = "(|" + "".join(f"(memberOf:{IN_CHAIN}:={esc(g)})" for g in group_dns) + ")"
         return bool(self.c.search_ext_s(dn, ldap.SCOPE_BASE, flt, ["name"]))
 
-    def _privileged_groups(self) -> list[str]:
+    def _domain(self) -> str:
         if self._domain_sid is None:
             self._domain_sid = self.read(self.s.base_dn, ["objectSid"]).sid
-        sids = [f"{self._domain_sid}-{r}" for r in PRIVILEGED_RIDS] + [f"S-1-5-32-{r}" for r in PRIVILEGED_BUILTIN]
+        return self._domain_sid
+
+    def _privileged_groups(self) -> list[str]:
+        sids = [f"{self._domain()}-{r}" for r in PRIVILEGED_RIDS] + [f"S-1-5-32-{r}" for r in PRIVILEGED_BUILTIN]
         flt = "(|" + "".join(f"(objectSid={s})" for s in sids) + ")"
         return [e.dn for e in self.search(self.s.base_dn, ldap.SCOPE_SUBTREE, flt, ["name"])[0]]
 
@@ -341,8 +358,7 @@ class Connection:
                 or self._member_of(e.dn, self._privileged_groups())):
             return "Bu administrator akkaunti, uni faqat AD ning o'zida o'zgartiring."
         if actor_dn is None:
-            group = self.admin_group()
-            if not group or self._member_of(e.dn, [group]):
+            if not self.access("superadmin") or self.has_role(e.dn, "superadmin"):
                 return "Bu panel administratori, uni API orqali o'zgartirib bo'lmaydi."
         elif norm_dn(e.dn) == norm_dn(actor_dn):
             return "O'z akkauntingizni o'zgartira olmaysiz."
@@ -381,9 +397,11 @@ class Connection:
         return {"min_length": e.int("minPwdLength"), "complex": bool(e.int("pwdProperties") & 1)}
 
     def create_user(self, ou: str, first: str, last: str, sam: str, password: str,
-                    must_change: bool, extra: dict[str, str]) -> Entry:
+                    must_change: bool, extra: dict[str, str], by_app: bool = False) -> Entry:
         if not self.managed(ou):
             raise PanelError("Bu OU da user yaratishga ruxsat yo'q.", 403, "ou_not_allowed")
+        if by_app and self.has_role(ou, "superadmin"):  # aks holda ilova o'ziga superadmin yaratib olardi
+            raise PanelError("Bu OU dagi userlar panel superadmini, API orqali yaratib bo'lmaydi.", 403, "ou_not_allowed")
         if self.read(ou, ["objectClass"]).kind not in ("ou", "container"):
             raise PanelError("User faqat OU ichida yaratiladi.", 400, "invalid_dn")
         if not SAM_RE.fullmatch(sam):
@@ -455,11 +473,10 @@ class Connection:
         """A'zolarini o'zgartirish xavfli bo'lgan guruhlar: administrator huquqi beradiganlar."""
         if g.kind != "group" or not self.managed(g.dn):
             return "Guruh panel boshqaradigan OU ichida emas."
-        admin = self.admin_group()
-        viewer = self.viewer_group()
-        panel = [admin, viewer] if viewer else [admin]
+        admins = self.access("superadmin")
+        panel = [e.dn for e in [*admins, *self.access("viewer")] if e.kind == "group"]
         rid = int(g.sid.rsplit("-", 1)[1]) if g.sid else 0
-        if (not admin or norm_dn(g.dn) in map(norm_dn, panel) or rid < 1000 or g.int("adminCount")
+        if (not admins or norm_dn(g.dn) in map(norm_dn, panel) or rid < 1000 or g.int("adminCount")
                 or g.get("isCriticalSystemObject") == "TRUE"
                 or self._member_of(g.dn, [*panel, *self._privileged_groups()])):
             return "Bu guruh administrator yoki panelga kirish huquqini beradi, uni faqat AD ning o'zida o'zgartiring."

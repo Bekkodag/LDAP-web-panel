@@ -12,6 +12,7 @@ HOST_RE = re.compile(r"(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0
 # /setup sahifasidagi maydonlar va ularning boshlang'ich qiymatlari
 DEFAULTS = {
     "auth": "keytab", "service_user": "", "domain": "", "dc_hosts": [], "panel_host": "", "admin_group": "AD-Panel-Admins", "viewer_group": "AD-Panel-Viewers",
+    "admins": [], "viewers": [],
     "totp": "optional", "managed_ous": [],
     "upn_suffix": "", "idle_minutes": 30, "max_hours": 8, "login_attempts": 4, "api_rate": 300,
 }
@@ -25,8 +26,11 @@ class Settings:
     panel_host: str
     service_principal: str
     keytab: str
+    # Kim kiradi: nomi bilan bitta guruh va daraxtdan tanlangan OU, guruh, userlar (objectGUID, ko'chirilsa ham topiladi)
     admin_group: str
     viewer_group: str
+    admins: tuple[str, ...]
+    viewers: tuple[str, ...]
     totp: str  # optional, admins, all: kimga majburiy
     managed_ous: tuple[str, ...]
     upn_suffix: str
@@ -72,13 +76,15 @@ def build(values: dict, keytab: str, password: str = "") -> Settings:
     if panel_host or not read_only:
         panel_host = _host("Panel manzili", panel_host)
     group = values["admin_group"].strip()
-    if not group and not read_only:
-        raise PanelError("Admin guruhini kiriting.")
+    admins = tuple(e["guid"] for e in values["admins"])
+    if not group and not admins and not read_only:
+        raise PanelError("Kamida bitta superadmin tanlang.")
     suffix = values["upn_suffix"].strip().lstrip("@")
     return Settings(
         realm=domain.upper(), dc_hosts=hosts, base_dn=base_dn,
         panel_host=panel_host, service_principal=f"HTTP/{panel_host}@{domain.upper()}",
         keytab=keytab, admin_group=group, viewer_group=values["viewer_group"].strip(),
+        admins=admins, viewers=tuple(e["guid"] for e in values["viewers"]),
         totp=values["totp"], managed_ous=() if read_only else managed,
         read_only=read_only, service_user=user, service_password=password if read_only else "",
         upn_suffix=_host("UPN qo'shimchasi", suffix) if suffix else domain,

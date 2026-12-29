@@ -291,7 +291,7 @@ def create_user(body: NewUser, request: Request, app: App = scope("users:create"
     def work(ad):
         bases(app, ou)
         return ad.create_user(ou, body.first_name.strip(), body.last_name.strip(), body.login.strip(), body.password,
-                              body.must_change_password, extra)
+                              body.must_change_password, extra, by_app=True)
     return to_user(act(request, app, "user yaratish", f"{body.login} ({ou})", work))
 
 

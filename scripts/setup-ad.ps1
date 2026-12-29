@@ -4,16 +4,20 @@
 .DESCRIPTION
   DC da, Domain Admin sifatida bir marta ishga tushiriladi. Mavjud userlarga tegmaydi.
   Qayta ishga tushirilsa, servis akkaunt paroli yangilanadi va eski keytab ishlamay qoladi.
+  -GrantOnly: faqat yangi OU larga huquq beradi. Servis akkaunt va keytab o'zgarmaydi, panel ishlayveradi.
   -EnableApi: API uchun qo'shimcha huquqlar (user ma'lumotlarini o'zgartirish, blokdan chiqarish,
   OU ichidagi guruhlarga a'zo qo'shish). API da faqat o'qish, yaratish, disable va parol kerak bo'lsa, shart emas.
 .EXAMPLE
   .\setup-ad.ps1 -PanelHost panel.domain.local -ManagedOU "OU=Xodimlar,DC=domain,DC=local" -ServiceOU "OU=Servis,DC=domain,DC=local" -AdminUser bek
+.EXAMPLE
+  .\setup-ad.ps1 -GrantOnly -EnableApi -ManagedOU "OU=Buxgalteriya,DC=domain,DC=local"
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)] [string]   $PanelHost,
+    [string] $PanelHost,
     [Parameter(Mandatory)] [string[]] $ManagedOU,
-    [Parameter(Mandatory)] [string]   $ServiceOU,
+    [string] $ServiceOU,
+    [switch] $GrantOnly,
     [string[]] $AdminUser = @(),
     [string[]] $ViewerUser = @(),
     [switch] $EnableApi,
@@ -24,6 +28,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Import-Module ActiveDirectory
+if (-not $GrantOnly -and (-not $PanelHost -or -not $ServiceOU)) { throw '-PanelHost va -ServiceOU kerak' }
 
 function Invoke-Native([string] $Exe, [string[]] $Arguments) {
     & $Exe @Arguments
@@ -36,6 +41,10 @@ $account   = "$($domain.NetBIOSName)\$AccountName"
 $principal = "HTTP/$($PanelHost.ToLower())@$realm"
 
 # Avval hamma OU borligini tekshiramiz, keyin o'zgartiramiz
+if ($GrantOnly) {
+    # Servis akkaunt boshqariladigan OU ichida turmasligi shu yerda ham tekshiriladi
+    $ServiceOU = (Get-ADUser -Identity $AccountName).DistinguishedName -replace '^.*?(?<!\\),', ''
+}
 foreach ($ou in $ManagedOU + $ServiceOU) { $null = Get-ADObject -Identity $ou }
 foreach ($ou in $ManagedOU) {
     if ($ServiceOU -eq $ou -or $ServiceOU.ToLower().EndsWith(",$($ou.ToLower())")) {
@@ -43,6 +52,7 @@ foreach ($ou in $ManagedOU) {
     }
 }
 
+if (-not $GrantOnly) {
 Write-Host "1/4 Guruhlar: $GroupName, $ViewerGroup"
 if (-not (Get-ADGroup -Filter "SamAccountName -eq '$GroupName'")) {
     New-ADGroup -Name $GroupName -SamAccountName $GroupName -GroupScope Global -Path $ServiceOU `
@@ -65,6 +75,7 @@ if (-not (Get-ADUser -Filter "SamAccountName -eq '$AccountName'")) {
         -Description 'AD web-panel servis akkaunti'
 }
 Set-ADUser -Identity $AccountName -KerberosEncryptionType AES256
+}
 
 Write-Host '3/4 OU huquqlari'
 foreach ($ou in $ManagedOU) {
@@ -78,6 +89,11 @@ foreach ($ou in $ManagedOU) {
         Invoke-Native dsacls.exe (@($ou, '/I:S', '/G') + $grants + "${account}:WP;member;group") | Out-Null
     }
     Write-Host "    $ou"
+}
+
+if ($GrantOnly) {
+    Write-Host 'Tayyor. Endi panelning Sozlamalar sahifasida shu OU larni belgilang. Keytab o''zgarmadi.'
+    return
 }
 
 Write-Host "4/4 Keytab: $KeytabPath"
