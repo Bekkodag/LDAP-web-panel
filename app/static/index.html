@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AD panel</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main id="login" class="login" hidden>
+  <form id="login-form" class="card">
+    <h1>AD panel</h1>
+    <p class="muted">Domen login va parolingiz bilan kiring.</p>
+    <label>Login<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus></label>
+    <label>Parol<input name="password" type="password" autocomplete="current-password" required></label>
+    <p class="error" role="alert" hidden></p>
+    <button class="primary">Kirish</button>
+  </form>
+</main>
+
+<div id="app" hidden>
+  <header>
+    <strong id="domain"></strong>
+    <form id="search-form" role="search">
+      <input id="search" type="search" placeholder="Ism, login yoki email" aria-label="Qidiruv" minlength="2">
+      <button>Qidirish</button>
+    </form>
+    <button id="audit-open">Jurnal</button>
+    <span id="who" class="muted"></span>
+    <button id="logout">Chiqish</button>
+  </header>
+  <div class="layout">
+    <nav aria-label="AD daraxti"><ul id="tree" class="tree"></ul></nav>
+    <section aria-live="polite">
+      <div class="bar">
+        <div><h2 id="title"></h2><p id="path" class="muted path"></p></div>
+        <button id="new-user" class="primary" hidden>Yangi user</button>
+      </div>
+      <p id="notice" class="notice" hidden></p>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Nomi</th><th>Login</th><th>Turi</th><th>Holati</th><th>Izoh</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <p id="empty" class="muted" hidden></p>
+    </section>
+  </div>
+</div>
+
+<dialog id="details" aria-labelledby="details-title">
+  <div class="dialog-head"><h2 id="details-title"></h2><button data-close aria-label="Yopish">✕</button></div>
+  <dl id="details-list"></dl>
+  <div id="details-links"></div>
+  <p id="details-reason" class="muted" hidden></p>
+  <p class="error" role="alert" hidden></p>
+  <div class="actions"><button id="toggle-user" hidden></button></div>
+</dialog>
+
+<dialog id="create" aria-labelledby="create-title">
+  <form id="create-form" autocomplete="off">
+    <div class="dialog-head"><h2 id="create-title">Yangi user</h2><button type="button" data-close aria-label="Yopish">✕</button></div>
+    <p class="muted path" id="create-ou"></p>
+    <div class="grid">
+      <label>Ism<input name="first_name" maxlength="64" required></label>
+      <label>Familiya<input name="last_name" maxlength="64"></label>
+      <label class="wide">Login<span class="suffix"><input name="login" maxlength="20" pattern="[A-Za-z0-9][A-Za-z0-9._\-]*" autocapitalize="none" spellcheck="false" required><span id="upn"></span></span></label>
+      <label class="wide">Vaqtinchalik parol<span class="suffix"><input name="password" maxlength="127" autocomplete="new-password" spellcheck="false" required><button type="button" id="generate">Yaratish</button></span><small id="policy" class="muted"></small></label>
+      <label class="wide check"><input type="checkbox" name="must_change" checked> Birinchi kirishda parolni o'zgartirsin</label>
+      <label>Email<input name="mail" type="email" maxlength="256"></label>
+      <label>Lavozim<input name="title" maxlength="128"></label>
+      <label>Bo'lim<input name="department" maxlength="64"></label>
+      <label>Izoh<input name="description" maxlength="1024"></label>
+    </div>
+    <p class="error" role="alert" hidden></p>
+    <div class="actions"><button type="button" data-close>Bekor qilish</button><button class="primary">User yaratish</button></div>
+  </form>
+</dialog>
+
+<dialog id="confirm" aria-labelledby="confirm-title">
+  <h2 id="confirm-title"></h2>
+  <p id="confirm-text"></p>
+  <div class="actions"><button data-close>Bekor qilish</button><button id="confirm-yes"></button></div>
+</dialog>
+
+<dialog id="audit" class="wide-dialog" aria-labelledby="audit-title">
+  <div class="dialog-head"><h2 id="audit-title">Jurnal</h2><button data-close aria-label="Yopish">✕</button></div>
+  <p class="muted">Oxirgi 200 ta yozuv.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Vaqt</th><th>Kim</th><th>Amal</th><th>Obyekt</th><th>Natija</th></tr></thead>
+    <tbody id="audit-rows"></tbody>
+  </table></div>
+</dialog>
+<script src="/static/app.js"></script>
+</body>
+</html>

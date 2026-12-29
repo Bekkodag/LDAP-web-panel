@@ -1,0 +1,105 @@
+"""Kerberos: krb5 sozlamasi va userning parolini tekshirish.
+
+Parol LDAP simple bind bilan emas, KDC orqali tekshiriladi va tarmoqqa chiqmaydi.
+Ticket panelning o'z keytab'i bilan ochiladi. Shu sabab soxta KDC "parol to'g'ri"
+deb aldab o'ta olmaydi: u panel kalitini bilmaydi.
+"""
+import logging
+import os
+
+import gssapi
+import gssapi.raw
+
+from .config import Settings
+from .errors import PanelError
+
+log = logging.getLogger("adpanel")
+KRB5 = gssapi.MechType.kerberos
+_BASE = -1765328384  # krb5 xato kodlari shu sondan boshlanadi
+_BAD_LOGIN = {6, 24, 31}  # user yo'q, parol noto'g'ri, shifr ochilmadi
+_REVOKED = 18
+_EXPIRED = 23
+_SKEW = 37
+
+
+def write_config(settings: Settings, path: str) -> None:
+    kdcs = "\n".join(f"        kdc = {host}" for host in settings.dc_hosts)
+    aes = "aes256-cts-hmac-sha1-96 aes128-cts-hmac-sha1-96"
+    with open(path, "w") as f:
+        f.write(f"""[libdefaults]
+    default_realm = {settings.realm}
+    dns_lookup_kdc = false
+    dns_lookup_realm = false
+    dns_canonicalize_hostname = false
+    rdns = false
+    permitted_enctypes = {aes}
+[realms]
+    {settings.realm} = {{
+{kdcs}
+    }}
+[domain_realm]
+    .{settings.realm.lower()} = {settings.realm}
+    {settings.realm.lower()} = {settings.realm}
+""")
+
+
+def configure(settings: Settings) -> None:
+    """Servis akkaunt ticketi keytab'dan avtomatik olinadi va yangilanadi."""
+    if not os.access(settings.keytab, os.R_OK):
+        raise PanelError(f"Keytab o'qilmadi: {settings.keytab}", 503)
+    path = os.environ.get("PANEL_KRB5_CONF", "/tmp/adpanel-krb5.conf")
+    write_config(settings, path)
+    os.environ["KRB5_CONFIG"] = path
+    os.environ["KRB5_CLIENT_KTNAME"] = f"FILE:{settings.keytab}"
+    os.environ["KRB5CCNAME"] = "MEMORY:adpanel-service"
+    os.environ["KRB5RCACHENAME"] = "none:"
+
+
+def _escape(name: str) -> str:
+    return name.replace("\\", "\\\\").replace("/", "\\/").replace("@", "\\@")
+
+
+def _principal(text: str) -> gssapi.Name:
+    return gssapi.Name(text, gssapi.NameType.kerberos_principal)
+
+
+def check_password(settings: Settings, sam: str, password: str) -> bool:
+    """Parol to'g'ri bo'lsa True, noto'g'ri bo'lsa False. Boshqa holatda PanelError."""
+    if not password or "\0" in password:
+        return False
+    principal = f"{_escape(sam)}@{settings.realm}"
+    try:
+        creds = gssapi.Credentials(gssapi.raw.acquire_cred_with_password(
+            _principal(principal), password.encode(), usage="initiate", mechs=[KRB5]).creds)
+        client = gssapi.SecurityContext(
+            name=_principal(settings.service_principal), creds=creds, usage="initiate", mech=KRB5)
+        token = client.step()
+    except gssapi.exceptions.GSSError as exc:
+        code = _krb_code(exc)
+        if code in _BAD_LOGIN:
+            return False
+        if code == _REVOKED:
+            raise PanelError("Akkaunt o'chirilgan yoki bloklangan.", 403) from exc
+        if code == _EXPIRED:
+            raise PanelError("Parol muddati tugagan. Avval Windows'da parolni yangilang.", 403) from exc
+        log.error("Kerberos xatosi: %s", exc)
+        if code == _SKEW:
+            raise PanelError("Panel serverining vaqti DC bilan mos emas (NTP ni tekshiring).", 503) from exc
+        raise PanelError("Kerberos orqali tekshirib bo'lmadi. Server logini ko'ring.", 503) from exc
+    try:
+        server = gssapi.SecurityContext(
+            creds=gssapi.Credentials(usage="accept", store={"keytab": f"FILE:{settings.keytab}"}),
+            usage="accept")
+        server.step(token)
+        confirmed = str(server.initiator_name)
+    except gssapi.exceptions.GSSError as exc:
+        log.error("Ticket panel keytab'i bilan ochilmadi: %s", exc)
+        raise PanelError("Panel keytab'i AD dagi kalitga mos emas. Keytab'ni qayta yarating.", 503) from exc
+    return confirmed.lower() == principal.lower()
+
+
+def _krb_code(exc: gssapi.exceptions.GSSError) -> int:
+    minor = exc.min_code
+    if minor >= 2**31:
+        minor -= 2**32
+    return minor - _BASE

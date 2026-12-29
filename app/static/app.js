@@ -1,0 +1,354 @@
+"use strict";
+// AD dan kelgan matn faqat textContent orqali chiqariladi (XSS bo'lmasin).
+const $ = (id) => document.getElementById(id);
+const KINDS = { user: "User", group: "Guruh", computer: "Kompyuter", contact: "Kontakt", ou: "OU", container: "Konteyner" };
+let me = null;
+let place = null; // { dn, name, managed } yoki { query }
+let loadId = 0;
+let policy = { min_length: 12, complex: true };
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+async function api(path, body) {
+  const options = body === undefined ? {} : {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": me ? me.csrf : "" },
+    body: JSON.stringify(body),
+  };
+  let response;
+  try {
+    response = await fetch(path, options);
+  } catch {
+    throw new Error("Panel serveri javob bermayapti.");
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    if (response.status === 401 && me) showLogin(data.error);
+    throw new Error(data.error || `Xato: ${response.status}`);
+  }
+  return data;
+}
+
+const query = (path, params) => api(`${path}?${new URLSearchParams(params)}`);
+
+function setError(root, message) {
+  const box = root.querySelector(".error");
+  box.textContent = message || "";
+  box.hidden = !message;
+}
+
+function notice(message, bad = false) {
+  $("notice").textContent = message || "";
+  $("notice").hidden = !message;
+  $("notice").classList.toggle("bad", bad);
+}
+
+async function busy(button, work) {
+  button.disabled = true;
+  try { await work(); } finally { button.disabled = false; }
+}
+
+const two = (n) => String(n).padStart(2, "0");
+function date(iso) {
+  if (!iso) return null;
+  const d = new Date(iso);
+  return `${two(d.getDate())}.${two(d.getMonth() + 1)}.${d.getFullYear()} ${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+// --- Kirish ---
+
+function showLogin(message) {
+  me = null;
+  document.querySelectorAll("dialog[open]").forEach((d) => d.close());
+  $("rows").replaceChildren();
+  $("tree").replaceChildren();
+  $("app").hidden = true;
+  $("login").hidden = false;
+  $("login-form").reset();
+  setError($("login-form"), message);
+}
+
+function showApp(session) {
+  me = session;
+  $("login").hidden = true;
+  $("app").hidden = false;
+  $("domain").textContent = me.domain;
+  $("who").textContent = me.display_name;
+  $("upn").textContent = "@" + me.upn_suffix;
+  const root = treeNode({ dn: me.base_dn, name: me.domain, managed: false, kind: "domain" });
+  $("tree").replaceChildren(root);
+  root.expand();
+  root.select();
+}
+
+$("login-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const form = event.target;
+  setError(form, "");
+  busy(form.querySelector("button"), async () => {
+    try {
+      const session = await api("/api/login", { username: form.username.value, password: form.password.value });
+      form.reset();
+      showApp(session);
+    } catch (error) {
+      form.password.value = "";
+      setError(form, error.message);
+    }
+  });
+});
+
+$("logout").addEventListener("click", async () => {
+  try { await api("/api/logout", {}); } catch { /* sessiya baribir yopiladi */ }
+  showLogin("");
+});
+
+// --- Daraxt ---
+
+function treeNode(item) {
+  const branch = el("ul", { hidden: true });
+  const twist = el("button", { className: "twist", textContent: "▸", ariaLabel: `${item.name}: ochish`, ariaExpanded: "false" });
+  const name = el("button", { className: "name" + (item.managed || item.kind === "domain" ? "" : " plain"), textContent: item.name, title: item.dn });
+  const node = el("li", {}, el("div", { className: "node" }, twist, name), branch);
+  let loaded = false;
+
+  node.expand = async () => {
+    if (!loaded) {
+      try {
+        const children = await query("/api/tree", { dn: item.dn });
+        loaded = true;
+        branch.replaceChildren(...children.map(treeNode));
+        if (!children.length) twist.textContent = "";
+      } catch (error) {
+        notice(error.message, true);
+        return;
+      }
+    }
+    if (branch.children.length) {
+      branch.hidden = false;
+      twist.textContent = "▾";
+      twist.ariaExpanded = "true";
+    }
+  };
+  node.select = () => {
+    document.querySelectorAll(".tree [aria-current]").forEach((b) => b.removeAttribute("aria-current"));
+    name.setAttribute("aria-current", "true");
+    place = item;
+    notice("");
+    load();
+  };
+  twist.addEventListener("click", () => {
+    if (branch.hidden) return node.expand();
+    branch.hidden = true;
+    twist.textContent = "▸";
+    twist.ariaExpanded = "false";
+  });
+  name.addEventListener("click", () => { node.select(); node.expand(); });
+  return node;
+}
+
+// --- Ro'yxat ---
+
+function status(item) {
+  if (item.disabled === null) return "";
+  return el("span", { className: item.disabled ? "off" : "on", textContent: item.disabled ? "Disabled" : "Faol" });
+}
+
+function row(item) {
+  const open = el("button", { className: "link", textContent: item.name });
+  open.addEventListener("click", () => openDetails(item.dn));
+  return el("tr", {}, el("td", {}, open), el("td", { textContent: item.login || "" }),
+    el("td", { textContent: KINDS[item.kind] || item.kind }), el("td", {}, status(item)),
+    el("td", { textContent: item.description || "" }));
+}
+
+async function load() {
+  const id = ++loadId;
+  const here = place;
+  $("title").textContent = here.query ? `Qidiruv: ${here.query}` : here.name;
+  $("path").textContent = here.query ? "Butun domen bo'yicha" : here.dn;
+  $("new-user").hidden = !here.managed;
+  $("rows").replaceChildren();
+  $("empty").textContent = "Yuklanmoqda…";
+  $("empty").hidden = false;
+  try {
+    const data = here.query ? await query("/api/search", { q: here.query }) : await query("/api/objects", { dn: here.dn });
+    if (id !== loadId) return;
+    $("rows").replaceChildren(...data.items.map(row));
+    $("empty").hidden = data.items.length > 0 && !data.truncated;
+    $("empty").textContent = data.truncated ? "Ro'yxat to'liq emas. Aniqroq qidiring."
+      : here.query ? "Hech narsa topilmadi." : "Bu yerda user, guruh yoki kompyuter yo'q.";
+  } catch (error) {
+    if (id !== loadId) return;
+    $("empty").hidden = true;
+    notice(error.message, true);
+  }
+}
+
+$("search-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const text = $("search").value.trim();
+  if (text.length < 2) return;
+  document.querySelectorAll(".tree [aria-current]").forEach((b) => b.removeAttribute("aria-current"));
+  place = { query: text };
+  notice("");
+  load();
+});
+
+// --- Obyekt ma'lumoti, disable va enable ---
+
+function linkList(title, items) {
+  const list = el("ul");
+  for (const item of items) {
+    const open = el("button", { className: "link", textContent: item.name, title: item.dn });
+    open.addEventListener("click", () => openDetails(item.dn));
+    list.append(el("li", {}, open));
+  }
+  return el("div", { className: "links" }, el("strong", { textContent: title }), list);
+}
+
+const firstName = (dn) => {
+  const part = dn.match(/^[^=]+=((?:\\.|[^,\\])*)/);
+  return part ? part[1].replace(/\\([^0-9A-Fa-f])/g, "$1") : dn;
+};
+
+async function openDetails(dn) {
+  let item;
+  try {
+    item = await query("/api/object", { dn });
+  } catch (error) {
+    notice(error.message, true);
+    return;
+  }
+  const dialog = $("details");
+  setError(dialog, "");
+  $("details-title").textContent = item.name;
+  const state = item.disabled === null ? null : (item.disabled ? "Disabled" : "Faol") + (item.locked ? ", bloklangan (lockout)" : "");
+  const fields = [["Turi", KINDS[item.kind] || item.kind], ["Holati", state], ["Login", item.login], ["UPN", item.upn],
+    ["Email", item.mail], ["Lavozim", item.title], ["Bo'lim", item.department], ["Telefon", item.phone],
+    ["Izoh", item.description], ["Yaratilgan", date(item.created)], ["Oxirgi kirish (taxminan)", date(item.last_logon)],
+    ["Parol o'rnatilgan", date(item.password_set)], ["Joyi", item.dn]];
+  $("details-list").replaceChildren(...fields.filter(([, v]) => v).flatMap(([k, v]) => [el("dt", { textContent: k }), el("dd", { textContent: v })]));
+  const links = [];
+  if (item.groups.length) links.push(linkList("Guruhlari", item.groups.map((g) => ({ dn: g, name: firstName(g) }))));
+  if (item.members.length) links.push(linkList(item.members_truncated ? "A'zolari (birinchi 500 ta)" : "A'zolari", item.members));
+  $("details-links").replaceChildren(...links);
+
+  const button = $("toggle-user");
+  const allowed = item.kind === "user" && !item.blocked_reason;
+  button.hidden = !allowed;
+  button.textContent = item.disabled ? "Yoqish (enable)" : "Disable qilish";
+  button.className = item.disabled ? "primary" : "danger";
+  button.onclick = () => askToggle(item);
+  $("details-reason").textContent = item.blocked_reason || "";
+  $("details-reason").hidden = !item.blocked_reason;
+  if (!dialog.open) dialog.showModal();
+}
+
+function askToggle(item) {
+  const action = item.disabled ? "enable" : "disable";
+  const dialog = $("confirm");
+  const yes = $("confirm-yes");
+  $("confirm-title").textContent = item.disabled ? "User yoqilsinmi?" : "User disable qilinsinmi?";
+  $("confirm-text").textContent = `${item.name} (${item.login}) ` +
+    (item.disabled ? "yana domenga kira oladi." : "domenga kira olmaydi. Keyin qayta yoqish mumkin.");
+  yes.textContent = item.disabled ? "Yoqish" : "Disable qilish";
+  yes.className = item.disabled ? "primary" : "danger";
+  yes.onclick = () => busy(yes, async () => {
+    try {
+      await api(`/api/users/${action}`, { dn: item.dn });
+      dialog.close();
+      $("details").close();
+      notice(`${item.name}: ${item.disabled ? "yoqildi" : "disable qilindi"}.`);
+      load();
+    } catch (error) {
+      dialog.close();
+      setError($("details"), error.message);
+    }
+  });
+  dialog.showModal();
+}
+
+// --- Yangi user ---
+
+function randomPassword(length) {
+  const sets = ["ABCDEFGHJKLMNPQRSTUVWXYZ", "abcdefghijkmnpqrstuvwxyz", "23456789", "!#%+-=?@"];
+  const pick = (text) => {
+    const limit = 256 - (256 % text.length);
+    const byte = new Uint8Array(1);
+    do crypto.getRandomValues(byte); while (byte[0] >= limit);
+    return text[byte[0] % text.length];
+  };
+  for (;;) {
+    const value = Array.from({ length }, () => pick(sets.join(""))).join("");
+    if (sets.every((set) => [...value].some((c) => set.includes(c)))) return value;
+  }
+}
+
+$("generate").addEventListener("click", () => {
+  $("create-form").password.value = randomPassword(Math.max(16, policy.min_length));
+});
+
+$("new-user").addEventListener("click", async () => {
+  const form = $("create-form");
+  form.reset();
+  setError(form, "");
+  form.dataset.ou = place.dn;
+  $("create-ou").textContent = place.dn;
+  $("policy").textContent = "";
+  $("create").showModal();
+  try {
+    policy = await api("/api/password-policy");
+    $("policy").textContent = `Kamida ${policy.min_length} belgi` +
+      (policy.complex ? ", katta-kichik harf, raqam va belgidan kamida 3 turi." : ".") +
+      " Parolni hozir nusxalab oling, keyin ko'rsatilmaydi.";
+  } catch (error) {
+    setError(form, error.message);
+  }
+});
+
+$("create-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const form = event.target;
+  setError(form, "");
+  busy(form.querySelector(".actions .primary"), async () => {
+    const body = { ou: form.dataset.ou, must_change: form.must_change.checked };
+    for (const name of ["first_name", "last_name", "login", "password", "mail", "title", "department", "description"]) {
+      body[name] = form.elements[name].value;
+    }
+    try {
+      const user = await api("/api/users", body);
+      form.reset();
+      $("create").close();
+      notice(`${user.name} (${user.login}) yaratildi va yoqildi.`);
+      load();
+    } catch (error) {
+      setError(form, error.message);
+    }
+  });
+});
+
+// --- Jurnal ---
+
+$("audit-open").addEventListener("click", async () => {
+  try {
+    const records = await api("/api/audit");
+    $("audit-rows").replaceChildren(...records.map((r) => el("tr", {},
+      el("td", { textContent: date(r.time) }), el("td", { textContent: r.actor }), el("td", { textContent: r.action }),
+      el("td", { textContent: r.target }), el("td", { textContent: r.detail ? `${r.result}: ${r.detail}` : r.result }))));
+    $("audit").showModal();
+  } catch (error) {
+    notice(error.message, true);
+  }
+});
+
+document.querySelectorAll("[data-close]").forEach((button) =>
+  button.addEventListener("click", () => button.closest("dialog").close()));
+
+// Yaratish oynasi yopilganda parol sahifada qolmasin.
+$("create").addEventListener("close", () => $("create-form").reset());
+
+fetch("/api/me").then(async (r) => (r.ok ? showApp(await r.json()) : showLogin(""))).catch(() => showLogin("Panel serveri javob bermayapti."));
