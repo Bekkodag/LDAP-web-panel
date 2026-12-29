@@ -4,6 +4,8 @@
 .DESCRIPTION
   DC da, Domain Admin sifatida bir marta ishga tushiriladi. Mavjud userlarga tegmaydi.
   Qayta ishga tushirilsa, servis akkaunt paroli yangilanadi va eski keytab ishlamay qoladi.
+  -EnableApi: API uchun qo'shimcha huquqlar (user ma'lumotlarini o'zgartirish, blokdan chiqarish,
+  OU ichidagi guruhlarga a'zo qo'shish). API da faqat o'qish, yaratish, disable va parol kerak bo'lsa, shart emas.
 .EXAMPLE
   .\setup-ad.ps1 -PanelHost panel.domain.local -ManagedOU "OU=Xodimlar,DC=domain,DC=local" -ServiceOU "OU=Servis,DC=domain,DC=local" -AdminUser bek
 #>
@@ -13,6 +15,7 @@ param(
     [Parameter(Mandatory)] [string[]] $ManagedOU,
     [Parameter(Mandatory)] [string]   $ServiceOU,
     [string[]] $AdminUser = @(),
+    [switch] $EnableApi,
     [string] $GroupName   = 'AD-Panel-Admins',
     [string] $AccountName = 'svc-adpanel',
     [string] $KeytabPath  = "$PWD\adpanel.keytab"
@@ -62,6 +65,11 @@ foreach ($ou in $ManagedOU) {
     Invoke-Native dsacls.exe @($ou, '/I:T', '/G', "${account}:CC;user") | Out-Null
     Invoke-Native dsacls.exe @($ou, '/I:S', '/G', "${account}:CA;Reset Password;user",
         "${account}:WP;userAccountControl;user", "${account}:WP;pwdLastSet;user") | Out-Null
+    if ($EnableApi) {
+        $grants = 'givenName', 'sn', 'displayName', 'mail', 'title', 'department', 'telephoneNumber', 'description',
+            'lockoutTime' | ForEach-Object { "${account}:WP;$_;user" }
+        Invoke-Native dsacls.exe (@($ou, '/I:S', '/G') + $grants + "${account}:WP;member;group") | Out-Null
+    }
     Write-Host "    $ou"
 }
 

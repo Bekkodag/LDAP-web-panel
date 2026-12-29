@@ -1,0 +1,32 @@
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Samba va kutubxonalar
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            samba samba-ad-dc samba-ad-provision samba-dsdb-modules samba-vfs-modules winbind ldb-tools python3-samba \
+            gcc libldap-dev libsasl2-dev libkrb5-dev libsasl2-modules-gssapi-mit
+          sudo systemctl stop smbd nmbd winbind samba-ad-dc || true
+      - name: Test domeni
+        run: sudo bash tests/samba/setup.sh /tmp/addc
+      - name: Testlar
+        run: |
+          pip install -r requirements-dev.txt
+          . /tmp/addc/env.sh
+          python -m pytest
+      - name: Docker image
+        run: docker build -t ad-panel .

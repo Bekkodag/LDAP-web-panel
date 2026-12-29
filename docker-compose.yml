@@ -1,7 +1,7 @@
 services:
   panel:
     build: .
-    image: ad-panel:1.0
+    image: ad-panel:1.1
     restart: unless-stopped
     env_file: .env
     ports:

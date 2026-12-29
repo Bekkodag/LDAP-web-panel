@@ -41,6 +41,8 @@ class Settings:
     idle_minutes: int
     max_hours: int
     login_attempts: int
+    apps_file: str
+    api_rate: int
 
 
 def load() -> Settings:
@@ -68,4 +70,6 @@ def load() -> Settings:
         idle_minutes=_int("SESSION_IDLE_MINUTES", 30),
         max_hours=_int("SESSION_MAX_HOURS", 8),
         login_attempts=_int("LOGIN_ATTEMPTS", 4),
+        apps_file=os.environ.get("APPS_FILE", "/data/apps.db"),
+        api_rate=_int("API_RATE_PER_MINUTE", 300),
     )

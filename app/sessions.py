@@ -53,26 +53,45 @@ class LoginLimiter:
 
     WINDOW = 15 * 60
 
-    def __init__(self, per_user: int, per_ip: int = 30):
-        self.limits = {"user": per_user, "ip": per_ip}
+    def __init__(self, per_user: int):
+        self.per_user = per_user
         self._hits: dict[tuple[str, str], list[float]] = {}
         self._lock = threading.Lock()
 
-    def reserve(self, user: str, ip: str) -> bool:
-        """Urinishni oldindan hisoblaydi: parallel so'rovlar cheklovdan o'tib ketmaydi."""
-        now = time.monotonic()
-        keys = [("user", user.lower()), ("ip", ip)]
+    def reserve(self, kind: str, name: str, limit: int | None = None) -> bool:
+        """Urinishni oldindan hisoblaydi: parallel so'rovlar cheklovdan o'tib ketmaydi.
+
+        kind "user" uchun kalit AD dagi login, "source" uchun IP yoki ilova.
+        """
+        now, key = time.monotonic(), (kind, name.lower())
         with self._lock:
             self._hits = {k: live for k, v in self._hits.items()
                           if (live := [t for t in v if now - t < self.WINDOW])}
-            if any(len(self._hits.get(k, [])) >= self.limits[k[0]] for k in keys):
+            hits = self._hits.setdefault(key, [])
+            if len(hits) >= (limit or self.per_user):
                 return False
-            for k in keys:
-                self._hits.setdefault(k, []).append(now)
+            hits.append(now)
             return True
 
-    def success(self, user: str, ip: str) -> None:
+    def success(self, user: str, source: str) -> None:
         with self._lock:
             self._hits.pop(("user", user.lower()), None)
-            if hits := self._hits.get(("ip", ip)):
+            if hits := self._hits.get(("source", source.lower())):
                 hits.pop()
+
+
+class RateLimiter:
+    """Har bir kalit uchun daqiqasiga cheklangan so'rov."""
+
+    def __init__(self, per_minute: int):
+        self.per_minute = per_minute
+        self._windows: dict[str, tuple[int, int]] = {}
+        self._lock = threading.Lock()
+
+    def allow(self, key: str) -> bool:
+        minute = int(time.monotonic() // 60)
+        with self._lock:
+            started, count = self._windows.get(key, (minute, 0))
+            count = count + 1 if started == minute else 1
+            self._windows[key] = (minute, count)
+            return count <= self.per_minute

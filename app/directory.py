@@ -2,6 +2,7 @@
 import logging
 import re
 import struct
+import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
@@ -20,6 +21,8 @@ MIN_SSF = 128
 UAC_DISABLED = 0x0002
 UAC_NORMAL = 0x0200
 IN_CHAIN = "1.2.840.113556.1.4.1941"
+BIT_AND = "1.2.840.113556.1.4.803"
+USERS = "(&(objectCategory=person)(objectClass=user))"
 LIST_LIMIT = 2000
 PAGE = 500
 # Domain Admins, Domain Controllers, Schema Admins, Enterprise Admins, GPO Creators,
@@ -31,10 +34,10 @@ PRIVILEGED_BUILTIN = (544, 548, 549, 550, 551, 552)
 CONTAINERS = "(|(objectClass=organizationalUnit)(objectClass=container)(objectClass=builtinDomain))"
 LEAVES = "(|(objectCategory=person)(objectClass=group)(objectClass=computer))"
 VISIBLE = "(!(showInAdvancedViewOnly=TRUE))"
-LIST_ATTRS = ["objectClass", "name", "sAMAccountName", "displayName", "description", "userAccountControl"]
+LIST_ATTRS = ["objectClass", "objectGUID", "name", "sAMAccountName", "displayName", "description", "userAccountControl"]
 DETAIL_ATTRS = LIST_ATTRS + [
-    "userPrincipalName", "mail", "title", "department", "telephoneNumber", "memberOf",
-    "whenCreated", "lastLogonTimestamp", "pwdLastSet", "objectSid", "adminCount",
+    "userPrincipalName", "givenName", "sn", "mail", "title", "department", "telephoneNumber", "memberOf",
+    "whenCreated", "whenChanged", "groupType", "lastLogonTimestamp", "pwdLastSet", "objectSid", "adminCount",
     "isCriticalSystemObject", "primaryGroupID", "msDS-User-Account-Control-Computed"]
 
 SAM_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,18}[A-Za-z0-9_-])?")
@@ -44,7 +47,7 @@ def norm_dn(dn: str) -> tuple:
     try:
         return tuple(tuple(sorted((a.lower(), v.lower()) for a, v, _ in rdn)) for rdn in ldap.dn.str2dn(dn))
     except ldap.DECODING_ERROR:
-        raise PanelError("DN noto'g'ri yozilgan.") from None
+        raise PanelError("DN noto'g'ri yozilgan.", 400, "invalid_dn") from None
 
 
 def is_within(dn: str, parent: str) -> bool:
@@ -103,9 +106,17 @@ class Entry:
         return bool(self.int("userAccountControl") & UAC_DISABLED)
 
     @property
+    def locked(self) -> bool:
+        return bool(self.int("msDS-User-Account-Control-Computed") & 0x10)
+
+    @property
     def sid(self) -> str:
         raw = self.raw("objectSid")
         return sid_text(raw) if raw else ""
+
+    @property
+    def guid(self) -> str:
+        return str(uuid.UUID(bytes_le=self.raw("objectGUID")))
 
     def summary(self) -> dict:
         kind = self.kind
@@ -144,7 +155,7 @@ class Directory:
             try:
                 conn.sasl_interactive_bind_s("", ldap.sasl.gssapi())
                 if conn.get_option(ldap.OPT_X_SASL_SSF) < MIN_SSF:
-                    raise PanelError("AD ulanishi shifrlanmadi, panel to'xtatildi.", 503)
+                    raise PanelError("AD ulanishi shifrlanmadi, panel to'xtatildi.", 503, "directory_unavailable")
                 return conn
             except (ldap.SERVER_DOWN, ldap.TIMEOUT, ldap.CONNECT_ERROR, ldap.UNAVAILABLE, ldap.BUSY) as exc:
                 log.warning("DC %s javob bermadi: %s", host, exc)
@@ -152,7 +163,7 @@ class Directory:
             except ldap.LDAPError as exc:
                 log.error("DC %s: servis akkaunt ulana olmadi: %s", host, exc)
                 last = exc
-        raise PanelError("AD ga ulanib bo'lmadi. Server logini ko'ring.", 503) from last
+        raise PanelError("AD ga ulanib bo'lmadi. Server logini ko'ring.", 503, "directory_unavailable") from last
 
 
 class Connection:
@@ -178,14 +189,14 @@ class Connection:
 
     def read(self, dn: str, attrs=DETAIL_ATTRS) -> Entry:
         if not is_within(dn, self.s.base_dn):
-            raise PanelError("Obyekt bu domenda emas.")
+            raise PanelError("Obyekt bu domenda emas.", 400, "invalid_dn")
         try:
             data = self.c.search_ext_s(dn, ldap.SCOPE_BASE, "(objectClass=*)", attrs)
         except ldap.NO_SUCH_OBJECT:
             data = []
         entries = [Entry(d, a) for d, a in data if d]
         if not entries:
-            raise PanelError("Obyekt topilmadi.", 404)
+            raise PanelError("Obyekt topilmadi.", 404, "not_found")
         return entries[0]
 
     def _sorted(self, entries):
@@ -217,7 +228,7 @@ class Connection:
             "title": e.get("title"), "department": e.get("department"), "phone": e.get("telephoneNumber"),
             "groups": sorted(e.all("memberOf"), key=str.lower), "created": gentime(e.get("whenCreated")),
             "last_logon": filetime(e.get("lastLogonTimestamp")), "password_set": filetime(e.get("pwdLastSet")),
-            "locked": bool(e.int("msDS-User-Account-Control-Computed") & 0x10), "members": [],
+            "locked": e.locked, "members": [],
         }
         if e.kind == "group":
             members, cut = self.search(self.s.base_dn, ldap.SCOPE_SUBTREE, f"(memberOf={esc(e.dn)})",
@@ -235,7 +246,7 @@ class Connection:
 
     def find_login(self, login: str) -> Entry | None:
         q = esc(login)
-        flt = f"(&(objectCategory=person)(objectClass=user)(|(sAMAccountName={q})(userPrincipalName={q})))"
+        flt = f"(&{USERS}(|(sAMAccountName={q})(userPrincipalName={q})))"
         found, _ = self.search(self.s.base_dn, ldap.SCOPE_SUBTREE, flt, DETAIL_ATTRS, limit=5)
         exact = [e for e in found if (e.get("sAMAccountName") or "").lower() == login.lower()]
         found = exact or found
@@ -243,13 +254,17 @@ class Connection:
 
     def is_panel_admin(self, dn: str) -> bool:
         """Guruh a'zoligi (ichma-ich guruhlar bilan) va akkaunt faolligi."""
+        group = self.admin_group()
+        user = self.read(dn, ["userAccountControl"])
+        return bool(group) and not user.disabled and self._member_of(dn, [group])
+
+    def admin_group(self) -> str | None:
         groups, _ = self.search(self.s.base_dn, ldap.SCOPE_SUBTREE,
                                 f"(&(objectClass=group)(sAMAccountName={esc(self.s.admin_group)}))", ["name"], limit=2)
         if len(groups) != 1:
             log.error("Admin guruhi topilmadi: %s", self.s.admin_group)
-            return False
-        user = self.read(dn, ["userAccountControl"])
-        return not user.disabled and self._member_of(dn, [groups[0].dn])
+            return None
+        return groups[0].dn
 
     def _member_of(self, dn: str, group_dns: list[str]) -> bool:
         flt = "(|" + "".join(f"(memberOf:{IN_CHAIN}:={esc(g)})" for g in group_dns) + ")"
@@ -262,8 +277,12 @@ class Connection:
         flt = "(|" + "".join(f"(objectSid={s})" for s in sids) + ")"
         return [e.dn for e in self.search(self.s.base_dn, ldap.SCOPE_SUBTREE, flt, ["name"])[0]]
 
-    def blocked_reason(self, e: Entry, actor_dn: str) -> str | None:
-        """User panel orqali o'zgartirilmaydigan bo'lsa, sababini qaytaradi."""
+    def blocked_reason(self, e: Entry, actor_dn: str | None) -> str | None:
+        """User panel orqali o'zgartirilmaydigan bo'lsa, sababini qaytaradi.
+
+        actor_dn None bo'lsa, amalni API ilovasi bajaradi. Ilova panel adminlariga tegmaydi:
+        aks holda admin parolini almashtirib, panelga kirib olishi mumkin edi.
+        """
         if e.kind != "user":
             return "Bu user emas."
         if not self.managed(e.dn):
@@ -277,55 +296,65 @@ class Connection:
         if (e.int("adminCount") or e.int("primaryGroupID") in PRIVILEGED_RIDS
                 or self._member_of(e.dn, self._privileged_groups())):
             return "Bu administrator akkaunti, uni faqat AD ning o'zida o'zgartiring."
-        if norm_dn(e.dn) == norm_dn(actor_dn):
+        if actor_dn is None:
+            group = self.admin_group()
+            if not group or self._member_of(e.dn, [group]):
+                return "Bu panel administratori, uni API orqali o'zgartirib bo'lmaydi."
+        elif norm_dn(e.dn) == norm_dn(actor_dn):
             return "O'z akkauntingizni o'zgartira olmaysiz."
         return None
 
     # --- O'zgartirish ---
 
-    def set_disabled(self, dn: str, disabled: bool, actor_dn: str) -> dict:
-        e = self.read(dn)
+    def guard(self, e: Entry, actor_dn: str | None) -> None:
         reason = self.blocked_reason(e, actor_dn)
         if reason:
-            raise PanelError(reason, 403)
+            raise PanelError(reason, 403, "protected_object")
+
+    def set_disabled(self, dn: str, disabled: bool, actor_dn: str | None) -> Entry:
+        e = self.read(dn)
+        self.guard(e, actor_dn)
         old = e.int("userAccountControl")
         new = old | UAC_DISABLED if disabled else old & ~UAC_DISABLED
         if new == old:
-            raise PanelError("User allaqachon shu holatda.", 409)
+            if actor_dn is None:
+                return e
+            raise PanelError("User allaqachon shu holatda.", 409, "conflict")
         try:
             # Eski qiymat orada o'zgargan bo'lsa, AD rad etadi: boshqa bitlar yo'qolmaydi.
             self.c.modify_ext_s(e.dn, [(ldap.MOD_DELETE, "userAccountControl", [str(old).encode()]),
                                        (ldap.MOD_ADD, "userAccountControl", [str(new).encode()])])
         except ldap.NO_SUCH_ATTRIBUTE:
             raise PanelError("User hozirgina boshqa joydan o'zgartirildi. Sahifani yangilab, qayta urining.",
-                             409) from None
+                             409, "conflict") from None
         except (ldap.UNWILLING_TO_PERFORM, ldap.CONSTRAINT_VIOLATION):
-            raise PanelError("AD rad etdi: userda siyosatga mos parol yo'q bo'lishi mumkin.") from None
-        return self.read(e.dn).summary()
+            raise PanelError("AD rad etdi: userda siyosatga mos parol yo'q bo'lishi mumkin.",
+                             400, "password_policy") from None
+        return self.read(e.dn)
 
     def password_policy(self) -> dict:
         e = self.read(self.s.base_dn, ["minPwdLength", "pwdProperties"])
         return {"min_length": e.int("minPwdLength"), "complex": bool(e.int("pwdProperties") & 1)}
 
     def create_user(self, ou: str, first: str, last: str, sam: str, password: str,
-                    must_change: bool, extra: dict[str, str]) -> dict:
+                    must_change: bool, extra: dict[str, str]) -> Entry:
         if not self.managed(ou):
-            raise PanelError("Bu OU da user yaratishga ruxsat yo'q.", 403)
+            raise PanelError("Bu OU da user yaratishga ruxsat yo'q.", 403, "ou_not_allowed")
         if self.read(ou, ["objectClass"]).kind not in ("ou", "container"):
-            raise PanelError("User faqat OU ichida yaratiladi.")
+            raise PanelError("User faqat OU ichida yaratiladi.", 400, "invalid_dn")
         if not SAM_RE.fullmatch(sam):
-            raise PanelError("Login 1-20 belgi: lotin harflari, raqam, nuqta, chiziqcha.")
+            raise PanelError("Login 1-20 belgi: lotin harflari, raqam, nuqta, chiziqcha.", 400, "invalid_login")
         full = " ".join(p for p in (first, last) if p)
         if not full or len(full) > 64:
-            raise PanelError("Ism va familiya 1-64 belgi bo'lishi kerak.")
+            raise PanelError("Ism va familiya 1-64 belgi bo'lishi kerak.", 400, "invalid_name")
         problem = password_problem(password, sam, full, self.password_policy())
         if problem:
-            raise PanelError(problem)
+            raise PanelError(problem, 400, "password_policy")
         upn = f"{sam}@{self.s.upn_suffix}"
         taken, _ = self.search(self.s.base_dn, ldap.SCOPE_SUBTREE,
                                f"(|(sAMAccountName={esc(sam)})(userPrincipalName={esc(upn)}))", ["name"], limit=1)
         if taken:
-            raise PanelError(f"'{sam}' logini band: {taken[0].dn}", 409)
+            raise PanelError(f"'{sam}' logini band: {taken[0].dn}", 409, "login_taken")
 
         dn = f"CN={ldap.dn.escape_dn_chars(full)},{ou}"
         attrs = {"sAMAccountName": sam, "userPrincipalName": upn, "displayName": full,
@@ -336,15 +365,99 @@ class Connection:
         try:
             self.c.add_ext_s(dn, record)
         except ldap.ALREADY_EXISTS:
-            raise PanelError(f"Bu OU da '{full}' nomli obyekt bor.", 409) from None
+            raise PanelError(f"Bu OU da '{full}' nomli obyekt bor.", 409, "name_taken") from None
         try:
             self.c.modify_ext_s(dn, [(ldap.MOD_REPLACE, "unicodePwd", [f'"{password}"'.encode("utf-16-le")])])
             if must_change:
                 self.c.modify_ext_s(dn, [(ldap.MOD_REPLACE, "pwdLastSet", [b"0"])])
             self.c.modify_ext_s(dn, [(ldap.MOD_REPLACE, "userAccountControl", [str(UAC_NORMAL).encode()])])
         except ldap.LDAPError as exc:
-            raise PanelError(self._undo_create(dn, exc), 400) from exc
-        return self.read(dn).summary()
+            raise PanelError(self._undo_create(dn, exc), 400, "partially_created") from exc
+        return self.read(dn)
+
+    def update_user(self, dn: str, changes: dict[str, str | None], actor_dn: str | None) -> Entry:
+        """changes: LDAP atributi -> yangi qiymat, None yoki bo'sh bo'lsa atribut tozalanadi."""
+        self.guard(self.read(dn), actor_dn)
+        if changes:
+            self.c.modify_ext_s(dn, [(ldap.MOD_REPLACE, k, [v.encode()] if v else None) for k, v in changes.items()])
+        return self.read(dn)
+
+    def reset_password(self, dn: str, password: str, must_change: bool, unlock: bool, actor_dn: str | None) -> None:
+        e = self.read(dn)
+        self.guard(e, actor_dn)
+        problem = password_problem(password, e.get("sAMAccountName") or "", e.get("displayName") or "",
+                                   self.password_policy())
+        if problem:
+            raise PanelError(problem, 400, "password_policy")
+        mods = [(ldap.MOD_REPLACE, "unicodePwd", [f'"{password}"'.encode("utf-16-le")])]
+        try:
+            self.c.modify_ext_s(dn, mods)
+        except (ldap.CONSTRAINT_VIOLATION, ldap.UNWILLING_TO_PERFORM):
+            raise PanelError("AD parolni qabul qilmadi (parol siyosati).", 400, "password_policy") from None
+        self.c.modify_ext_s(dn, [(ldap.MOD_REPLACE, "pwdLastSet", [b"0" if must_change else b"-1"])])
+        if unlock and e.locked:
+            self.unlock(dn, actor_dn)
+
+    def unlock(self, dn: str, actor_dn: str | None) -> Entry:
+        e = self.read(dn)
+        self.guard(e, actor_dn)
+        if e.locked:
+            self.c.modify_ext_s(dn, [(ldap.MOD_REPLACE, "lockoutTime", [b"0"])])
+        return self.read(dn)
+
+    # --- Guruhlar (API) ---
+
+    def group_blocked_reason(self, g: Entry) -> str | None:
+        """A'zolarini o'zgartirish xavfli bo'lgan guruhlar: administrator huquqi beradiganlar."""
+        if g.kind != "group" or not self.managed(g.dn):
+            return "Guruh panel boshqaradigan OU ichida emas."
+        admin = self.admin_group()
+        rid = int(g.sid.rsplit("-", 1)[1]) if g.sid else 0
+        if (not admin or norm_dn(g.dn) == norm_dn(admin) or rid < 1000 or g.int("adminCount")
+                or g.get("isCriticalSystemObject") == "TRUE"
+                or self._member_of(g.dn, [admin, *self._privileged_groups()])):
+            return "Bu guruh administrator huquqini beradi, uni faqat AD ning o'zida o'zgartiring."
+        return None
+
+    def set_member(self, group: Entry, user: Entry, member: bool) -> bool:
+        """O'zgarish bo'lsa True. Takroriy so'rov xato emas."""
+        reason = self.group_blocked_reason(group)
+        if reason:
+            raise PanelError(reason, 403, "protected_object")
+        now = bool(self.c.search_ext_s(user.dn, ldap.SCOPE_BASE, f"(memberOf={esc(group.dn)})", ["name"]))
+        if now == member:
+            return False
+        try:
+            self.c.modify_ext_s(group.dn, [(ldap.MOD_ADD if member else ldap.MOD_DELETE, "member", [user.dn.encode()])])
+        except (ldap.ALREADY_EXISTS, ldap.TYPE_OR_VALUE_EXISTS, ldap.NO_SUCH_ATTRIBUTE):
+            return False
+        return True
+
+    def groups_of(self, dn: str, nested: bool) -> list[Entry]:
+        rule = f"member:{IN_CHAIN}:" if nested else "member"
+        return self.search(self.s.base_dn, ldap.SCOPE_SUBTREE, f"(&(objectClass=group)({rule}={esc(dn)}))",
+                           DETAIL_ATTRS, limit=5000)[0]
+
+    # --- Identifikator bo'yicha o'qish va sahifalash (API) ---
+
+    def by_guid(self, guid: uuid.UUID, flt: str) -> Entry | None:
+        found, _ = self.search(self.s.base_dn, ldap.SCOPE_SUBTREE, f"(&{flt}{guid_filter(guid)})", DETAIL_ATTRS, limit=2)
+        return found[0] if found else None
+
+    def page(self, bases: list[str], flt: str, after: uuid.UUID | None, limit: int) -> tuple[list[Entry], str | None]:
+        """GUID tartibida bitta sahifa. Avval faqat GUID lar, keyin sahifadagi yozuvlar to'liq o'qiladi."""
+        ids: set[uuid.UUID] = set()
+        for base in bases:
+            found, _ = self.search(base, ldap.SCOPE_SUBTREE, flt, ["objectGUID"], limit=10**7)
+            ids.update(uuid.UUID(bytes_le=e.raw("objectGUID")) for e in found)
+        ordered = sorted(i for i in ids if after is None or i > after)
+        chosen = ordered[:limit]
+        if not chosen:
+            return [], None
+        any_of = "(|" + "".join(guid_filter(i) for i in chosen) + ")"
+        entries, _ = self.search(self.s.base_dn, ldap.SCOPE_SUBTREE, any_of, DETAIL_ATTRS, limit=limit)
+        entries.sort(key=lambda e: uuid.UUID(e.guid))
+        return entries, str(chosen[-1]) if len(ordered) > limit else None
 
     def _undo_create(self, dn: str, exc: ldap.LDAPError) -> str:
         log.error("User sozlanmadi (%s): %s", dn, exc)
@@ -360,6 +473,10 @@ class Connection:
         except ldap.LDAPError:
             return (f"{why} User disabled holatda qolib ketdi: {dn}. "
                     "Uni AD da o'chiring yoki parolini o'rnating, keyin qayta urining.")
+
+
+def guid_filter(guid: uuid.UUID) -> str:
+    return "(objectGUID=" + "".join(f"\\{b:02x}" for b in guid.bytes_le) + ")"
 
 
 def password_problem(password: str, sam: str, full: str, policy: dict) -> str | None:

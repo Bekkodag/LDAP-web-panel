@@ -46,7 +46,7 @@ def write_config(settings: Settings, path: str) -> None:
 def configure(settings: Settings) -> None:
     """Servis akkaunt ticketi keytab'dan avtomatik olinadi va yangilanadi."""
     if not os.access(settings.keytab, os.R_OK):
-        raise PanelError(f"Keytab o'qilmadi: {settings.keytab}", 503)
+        raise PanelError(f"Keytab o'qilmadi: {settings.keytab}", 503, "directory_unavailable")
     path = os.environ.get("PANEL_KRB5_CONF", "/tmp/adpanel-krb5.conf")
     write_config(settings, path)
     os.environ["KRB5_CONFIG"] = path
@@ -79,13 +79,14 @@ def check_password(settings: Settings, sam: str, password: str) -> bool:
         if code in _BAD_LOGIN:
             return False
         if code == _REVOKED:
-            raise PanelError("Akkaunt o'chirilgan yoki bloklangan.", 403) from exc
+            raise PanelError("Akkaunt o'chirilgan yoki bloklangan.", 403, "account_disabled_or_locked") from exc
         if code == _EXPIRED:
-            raise PanelError("Parol muddati tugagan. Avval Windows'da parolni yangilang.", 403) from exc
+            raise PanelError("Parol muddati tugagan. Avval Windows'da parolni yangilang.", 403, "password_expired") from exc
         log.error("Kerberos xatosi: %s", exc)
         if code == _SKEW:
-            raise PanelError("Panel serverining vaqti DC bilan mos emas (NTP ni tekshiring).", 503) from exc
-        raise PanelError("Kerberos orqali tekshirib bo'lmadi. Server logini ko'ring.", 503) from exc
+            raise PanelError("Panel serverining vaqti DC bilan mos emas (NTP ni tekshiring).", 503,
+                             "directory_unavailable") from exc
+        raise PanelError("Kerberos orqali tekshirib bo'lmadi. Server logini ko'ring.", 503, "directory_unavailable") from exc
     try:
         server = gssapi.SecurityContext(
             creds=gssapi.Credentials(usage="accept", store={"keytab": f"FILE:{settings.keytab}"}),
@@ -94,7 +95,8 @@ def check_password(settings: Settings, sam: str, password: str) -> bool:
         confirmed = str(server.initiator_name)
     except gssapi.exceptions.GSSError as exc:
         log.error("Ticket panel keytab'i bilan ochilmadi: %s", exc)
-        raise PanelError("Panel keytab'i AD dagi kalitga mos emas. Keytab'ni qayta yarating.", 503) from exc
+        raise PanelError("Panel keytab'i AD dagi kalitga mos emas. Keytab'ni qayta yarating.", 503,
+                         "directory_unavailable") from exc
     return confirmed.lower() == principal.lower()
 
 

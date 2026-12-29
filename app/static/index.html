@@ -26,6 +26,7 @@
       <input id="search" type="search" placeholder="Ism, login yoki email" aria-label="Qidiruv" minlength="2">
       <button>Qidirish</button>
     </form>
+    <button id="apps-open">API</button>
     <button id="audit-open">Jurnal</button>
     <span id="who" class="muted"></span>
     <button id="logout">Chiqish</button>
@@ -82,6 +83,37 @@
   <h2 id="confirm-title"></h2>
   <p id="confirm-text"></p>
   <div class="actions"><button data-close>Bekor qilish</button><button id="confirm-yes"></button></div>
+</dialog>
+
+<dialog id="apps" class="wide-dialog" aria-labelledby="apps-title">
+  <div class="dialog-head"><h2 id="apps-title">API ilovalari</h2><button data-close aria-label="Yopish">✕</button></div>
+  <p class="muted">Boshqa tizimlar AD bilan shu yerda yaratilgan kalit orqali ishlaydi. <a href="/docs" target="_blank" rel="noopener">API hujjati</a></p>
+  <div id="key-box" class="notice" hidden>
+    <p><strong id="key-title"></strong> Hozir nusxalab oling, u qayta ko'rsatilmaydi.</p>
+    <span class="suffix"><input id="key-value" readonly aria-label="API kaliti"><button id="key-copy">Nusxalash</button></span>
+  </div>
+  <p class="error" role="alert" hidden></p>
+  <div class="scroll"><table>
+    <thead><tr><th>Nomi</th><th>Huquqlari</th><th>OU</th><th>Muddati</th><th>Oxirgi so'rov</th><th></th></tr></thead>
+    <tbody id="apps-rows"></tbody>
+  </table></div>
+  <p id="apps-empty" class="muted" hidden>Hali ilova yo'q.</p>
+  <div class="actions"><button id="app-new" class="primary">Yangi ilova</button></div>
+</dialog>
+
+<dialog id="app-create" aria-labelledby="app-create-title">
+  <form id="app-form" autocomplete="off">
+    <div class="dialog-head"><h2 id="app-create-title">Yangi ilova</h2><button type="button" data-close aria-label="Yopish">✕</button></div>
+    <div class="grid">
+      <label class="wide">Nomi<input name="name" minlength="2" maxlength="60" placeholder="Masalan: HR tizimi" required></label>
+      <fieldset class="wide"><legend>Huquqlari</legend><div id="app-scopes"></div></fieldset>
+      <label class="wide">OU lar, har qatorda bittadan<textarea name="ous" rows="3" spellcheck="false" required></textarea><small class="muted">Ilova faqat shu OU lar ichidagi user va guruhlarni ko'radi.</small></label>
+      <label>Ruxsat etilgan IP lar<input name="networks" placeholder="10.0.0.5, 10.0.1.0/24"><small class="muted">Bo'sh bo'lsa, har qanday IP.</small></label>
+      <label>Muddati, kun<input name="expires" type="number" min="1" max="3650" value="365"><small class="muted">Bo'sh bo'lsa, muddatsiz.</small></label>
+    </div>
+    <p class="error" role="alert" hidden></p>
+    <div class="actions"><button type="button" data-close>Bekor qilish</button><button class="primary">Kalit yaratish</button></div>
+  </form>
 </dialog>
 
 <dialog id="audit" class="wide-dialog" aria-labelledby="audit-title">

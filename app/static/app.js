@@ -345,6 +345,112 @@ $("audit-open").addEventListener("click", async () => {
   }
 });
 
+// --- API ilovalari ---
+
+let scopes = {};
+
+function showKey(title, key) {
+  $("key-box").hidden = !key;
+  $("key-title").textContent = title;
+  $("key-value").value = key;
+}
+
+async function loadApps() {
+  const data = await api("/api/apps");
+  scopes = data.scopes;
+  $("apps-rows").replaceChildren(...data.items.map((a) => {
+    const actions = el("td");
+    if (!a.revoked) {
+      const rotate = el("button", { textContent: "Kalitni almashtirish" });
+      const revoke = el("button", { textContent: "O'chirish", className: "danger" });
+      rotate.onclick = () => askApp(a, "rotate");
+      revoke.onclick = () => askApp(a, "revoke");
+      actions.append(rotate, revoke);
+    }
+    const state = a.revoked ? "O'chirilgan" : !a.active ? "Muddati tugagan" : a.expires_at ? date(a.expires_at) : "Muddatsiz";
+    return el("tr", {}, el("td", { textContent: a.name }), el("td", { textContent: a.scopes.join(", ") }),
+      el("td", { textContent: a.ous.join("; ") }), el("td", { textContent: state, className: a.active ? "" : "off" }),
+      el("td", { textContent: date(a.last_used_at) || "Hali yo'q" }), actions);
+  }));
+  $("apps-empty").hidden = data.items.length > 0;
+}
+
+$("apps-open").addEventListener("click", async () => {
+  showKey("", "");
+  setError($("apps"), "");
+  try {
+    await loadApps();
+    $("apps").showModal();
+  } catch (error) {
+    notice(error.message, true);
+  }
+});
+
+$("apps").addEventListener("close", () => showKey("", ""));
+
+$("key-copy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText($("key-value").value);
+    $("key-copy").textContent = "Nusxalandi";
+    setTimeout(() => { $("key-copy").textContent = "Nusxalash"; }, 2000);
+  } catch {
+    $("key-value").select();
+  }
+});
+
+$("app-new").addEventListener("click", () => {
+  const form = $("app-form");
+  form.reset();
+  setError(form, "");
+  form.ous.value = me.managed_ous.join("\n");
+  $("app-scopes").replaceChildren(...Object.entries(scopes).map(([name, text]) => el("label", { className: "check", title: name },
+    el("input", { type: "checkbox", name: "scope", value: name, checked: name === "users:read" }), text)));
+  $("app-create").showModal();
+});
+
+$("app-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const lines = (text, by) => text.split(by).map((v) => v.trim()).filter(Boolean);
+  const chosen = [...form.querySelectorAll("[name=scope]:checked")].map((c) => c.value);
+  setError(form, chosen.length ? "" : "Kamida bitta huquq tanlang.");
+  if (!chosen.length) return;
+  busy(form.querySelector(".actions .primary"), async () => {
+    try {
+      const made = await api("/api/apps", {
+        name: form.elements.name.value, scopes: chosen, ous: lines(form.ous.value, "\n"),
+        networks: lines(form.networks.value, ","), expires_days: form.expires.value ? Number(form.expires.value) : null,
+      });
+      $("app-create").close();
+      showKey(`${made.app.name} kaliti.`, made.key);
+      await loadApps();
+    } catch (error) {
+      setError(form, error.message);
+    }
+  });
+});
+
+function askApp(a, action) {
+  const rotate = action === "rotate";
+  const yes = $("confirm-yes");
+  $("confirm-title").textContent = rotate ? "Kalit almashtirilsinmi?" : "Ilova o'chirilsinmi?";
+  $("confirm-text").textContent = `${a.name}: hozirgi kalit shu zahoti ishlamay qoladi.` + (rotate ? "" : " Buni qaytarib bo'lmaydi.");
+  yes.textContent = rotate ? "Almashtirish" : "O'chirish";
+  yes.className = rotate ? "primary" : "danger";
+  yes.onclick = () => busy(yes, async () => {
+    setError($("apps"), "");
+    try {
+      const result = await api(`/api/apps/${a.id}/${action}`, {});
+      showKey(`${a.name} ning yangi kaliti.`, result.key || "");
+      await loadApps();
+    } catch (error) {
+      setError($("apps"), error.message);
+    }
+    $("confirm").close();
+  });
+  $("confirm").showModal();
+}
+
 document.querySelectorAll("[data-close]").forEach((button) =>
   button.addEventListener("click", () => button.closest("dialog").close()));
 

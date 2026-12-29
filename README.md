@@ -1,9 +1,25 @@
-# AD web-panel
+# AD web-panel va API
 
-Active Directory ni RDP siz boshqarish uchun ichki web-panel. AD login bilan kiriladi, OU daraxti ko'rinadi, user yaratiladi, disable va enable qilinadi.
+[English](README.en.md)
+
+Active Directory va boshqa tizimlar orasidagi middleware. Administratorlar uchun web-panel, dasturchilar uchun REST API: DC ga RDP bilan kirish ham, tizimda LDAP kodi yozish ham kerak emas.
+
+```
+Brauzer ------------- HTTPS -----------+
+                                       +--> Panel --Kerberos bilan shifrlangan LDAP--> Active Directory
+Sizning tizimlaringiz --HTTPS + API kalit--+
+```
+
+![Panel](docs/img/panel.png)
+
+- **Panel:** AD login bilan kirish, OU daraxti, qidiruv, user yaratish, disable va enable, jurnal
+- **API:** userlar, parollar, guruhlar va login tekshirish. Har bir tizimga alohida kalit, huquq, OU, IP va muddat beriladi
+
+> Samba AD test domenida sinalgan. Haqiqiy Windows Server DC da hali sinalmagan, shuning uchun alohida test OU bilan boshlang.
 
 Panel DC ga 389-portda ulanadi, ulanishni Kerberos shifrlaydi (kamida 128 bit). DC ga sertifikat o'rnatish yoki uni restart qilish kerak emas.
 
+- Dasturchilar uchun: [docs/API.md](docs/API.md)
 - Tuzilishi va xavfsizlik: [docs/ARXITEKTURA.md](docs/ARXITEKTURA.md)
 - Sinovlar: [docs/TEST.md](docs/TEST.md)
 
@@ -35,11 +51,14 @@ Skript to'rtta ish qiladi:
 3. Unga faqat `-ManagedOU` ichida user yaratish, parol o'rnatish va enable/disable huquqini beradi. O'chirish huquqi berilmaydi.
 4. `adpanel.keytab` faylini yaratadi. Akkaunt paroli tasodifiy, uni hech kim bilmaydi.
 
+API orqali user ma'lumotlari va guruhlarni o'zgartirish kerak bo'lsa, buyruqqa `-EnableApi` qo'shing.
+
 Birinchi marta ishchi OU emas, alohida test OU bilan boshlang. OU larni keyin qo'shish uchun skriptni to'liq ro'yxat bilan qayta ishga tushiring: `-ManagedOU "OU=A,...","OU=B,..."`. Har safar yangi keytab yaratiladi, eskisi ishlamay qoladi.
 
 ## 2. Panelni ishga tushirish (Linux serverda)
 
 ```bash
+git clone https://github.com/Bekkodag/LDAP-web-panel.git && cd LDAP-web-panel
 cp .env.example .env          # keyin .env ni tahrirlang
 cp /tmp/adpanel.keytab secrets/   # DC dan ko'chirilgan fayl
 sudo chown 10001 secrets/adpanel.keytab
@@ -71,11 +90,12 @@ Sertifikat berilmasa, panel o'zi self-signed sertifikat yaratadi va brauzer ogoh
 | Disable yoki enable | User nomini bosing, pastdagi tugma |
 | User topish | Yuqoridagi qidiruv, butun domen bo'yicha |
 | Kim nima qilgani | **Jurnal** (oxirgi 200 ta) |
+| Boshqa tizimni ulash | **API**, **Yangi ilova** ([docs/API.md](docs/API.md)) |
 | Panelga odam qo'shish | AD da `AD-Panel-Admins` guruhiga qo'shing |
 
 Daraxtda kulrang OU larni faqat ko'rish mumkin, ular `MANAGED_OUS` ga kirmagan.
 
-To'liq audit logni faylga olish: `docker compose cp panel:/data/audit.log .`
+API ilovalari va audit log `data` volume da saqlanadi, uni zaxiralang. To'liq audit logni faylga olish: `docker compose cp panel:/data/audit.log .`
 
 ## Ishlamasa
 

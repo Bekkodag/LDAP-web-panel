@@ -1,6 +1,6 @@
 """Jonli test: haqiqiy AD yoki Samba AD test domeniga qarshi ishlaydi.
 
-ISHCHI DOMENDA ISHLATMANG: userlar yaratadi va o'zgartiradi. Kerakli obyektlar docs/TEST.md da.
+ISHCHI DOMENDA ISHLATMANG: userlar yaratadi va o'zgartiradi. Kerakli obyektlar tests/samba/setup.sh da.
 """
 import json
 import os
@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 if os.environ.get("ADPANEL_LIVE_TEST") != "1":
     pytest.skip("ADPANEL_LIVE_TEST=1 bo'lmasa, jonli test ishlamaydi", allow_module_level=True)
 
-from app import main  # noqa: E402
+from app import core, main  # noqa: E402
 
 B = main.settings.base_dn
 PW = "Parol-Test-123"
@@ -22,7 +22,8 @@ RUN = format(int(time.time()) % 10**7, "d")
 
 @pytest.fixture(autouse=True)
 def fresh_limits():
-    main.limiter._hits.clear()
+    core.limiter._hits.clear()
+    core.api_rate._windows.clear()
 
 
 def login(name="bek", password=PW):
@@ -58,7 +59,8 @@ def test_login_refused(name, password, code):
 
 
 def test_limiter():
-    codes = [login("bek", "xato")[1].status_code for _ in range(main.settings.login_attempts + 1)]
+    names = ["bek", "BEK", "TEST\\bek", "bek@test.local", "bek"]
+    codes = [login(names[_ % 5], "xato")[1].status_code for _ in range(main.settings.login_attempts + 1)]
     assert codes[-1] == 429 and set(codes[:-1]) == {401}
 
 
@@ -85,7 +87,7 @@ def test_search_and_details(client):
     assert [i["login"] for i in client.get("/api/search", params={"q": "vali"}).json()["items"]] == ["ali"]
     assert client.get("/api/search", params={"q": "*)(cn=*"}).json()["items"] == []
     group = client.get("/api/object", params={"dn": f"CN=AD-Panel-Admins,CN=Users,{B}"}).json()
-    assert {m["login"] for m in group["members"]} == {"bek", "IT-Bolim"}
+    assert {m["login"] for m in group["members"]} == {"bek", "IT-Bolim", "Yashirin-Panel"}
 
 
 def test_create_disable_enable(client):

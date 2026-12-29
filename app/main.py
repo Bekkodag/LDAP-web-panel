@@ -1,7 +1,8 @@
 """AD web-panel: HTTP API va statik interfeys."""
-import logging
+import ipaddress
 import secrets
 from pathlib import Path
+from typing import Annotated
 
 import ldap
 from fastapi import Depends, FastAPI, Request, Response
@@ -9,76 +10,84 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.exceptions import HTTPException
 
-from . import config, kerberos
-from .audit import Audit
-from .directory import Directory
-from .errors import PanelError
-from .sessions import LoginLimiter, Session, Sessions
-
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-log = logging.getLogger("adpanel")
-
-settings = config.load()
-kerberos.configure(settings)
-directory = Directory(settings)
-audit = Audit(settings.audit_file)
-sessions = Sessions(settings.idle_minutes * 60, settings.max_hours * 3600)
-limiter = LoginLimiter(settings.login_attempts)
+from . import api
+from .apps import SCOPES, App
+from .core import apps, audit, audited, client_ip, directory, ldap_problem, log, sessions, settings, verify_login
+from .directory import is_within
+from .errors import ENGLISH, PanelError
+from .sessions import Session
 
 COOKIE = "__Host-adpanel"
 STATIC = Path(__file__).parent / "static"
-app = FastAPI(title="AD panel", docs_url=None, redoc_url=None, openapi_url=None)
+VERSION = "1.1.0"
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
+       "form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+# Swagger UI sahifaga inline style qo'yadi, shuning uchun faqat /docs da yumshatilgan
+DOCS_CSP = CSP.replace("style-src 'self'", "style-src 'self' 'unsafe-inline'").replace("img-src 'self'", "img-src 'self' data:")
+
+app = FastAPI(
+    title="AD middleware API", version=VERSION, docs_url=None, redoc_url=None, openapi_url="/api/v1/openapi.json",
+    description="Manage Active Directory users from your own system. Send the application's API key as "
+                "`Authorization: Bearer adp_...`. Call it from your backend only, never from a browser or mobile app.")
+app.include_router(api.router)
 
 
 @app.middleware("http")
 async def headers(request: Request, call_next):
     response = await call_next(request)
     response.headers.update({
-        "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
-                                   "connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+        "Content-Security-Policy": DOCS_CSP if request.url.path == "/docs" else CSP,
         "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
         "Strict-Transport-Security": "max-age=31536000", "Cache-Control": "no-store",
     })
     return response
 
 
-def error(message: str, status: int) -> JSONResponse:
-    return JSONResponse({"error": message}, status)
+def failure(request: Request, exc: PanelError, fields: list[str] | None = None) -> JSONResponse:
+    """Panelga o'zbekcha matn, /api/v1 ga barqaror kod va inglizcha matn."""
+    if not request.url.path.startswith("/api/v1/"):
+        return JSONResponse({"error": exc.message}, exc.status)
+    body = {"code": exc.code, "message": ENGLISH[exc.code]} | ({"fields": fields} if fields else {})
+    headers = {401: {"WWW-Authenticate": "Bearer"}, 429: {"Retry-After": "900" if exc.code == "too_many_attempts" else "60"}}
+    return JSONResponse({"error": body}, exc.status, headers.get(exc.status))
 
 
 @app.exception_handler(PanelError)
-def on_panel_error(_, exc: PanelError):
-    return error(exc.message, exc.status)
+def on_panel_error(request: Request, exc: PanelError):
+    return failure(request, exc)
 
 
 @app.exception_handler(RequestValidationError)
-def on_invalid(_, __):
-    return error("So'rov maydonlari noto'g'ri to'ldirilgan.", 422)
+def on_invalid(request: Request, exc: RequestValidationError):
+    # Faqat maydon nomlari qaytadi: qiymatlar ichida parol bo'lishi mumkin
+    fields = sorted({".".join(str(p) for p in e["loc"][1:]) or str(e["loc"][0]) for e in exc.errors()})
+    status = 400 if request.url.path.startswith("/api/v1/") else 422
+    return failure(request, PanelError("So'rov maydonlari noto'g'ri to'ldirilgan.", status), fields)
+
+
+@app.exception_handler(HTTPException)
+def on_http_error(request: Request, exc: HTTPException):
+    code = "not_found" if exc.status_code == 404 else "invalid_request"
+    return failure(request, PanelError(str(exc.detail), exc.status_code, code))
 
 
 @app.exception_handler(ldap.LDAPError)
-def on_ldap_error(_, exc: ldap.LDAPError):
+def on_ldap_error(request: Request, exc: ldap.LDAPError):
     log.error("LDAP xatosi: %r", exc)
-    return error(*ldap_message(exc))
+    return failure(request, ldap_problem(exc))
 
 
-def ldap_message(exc: ldap.LDAPError) -> tuple[str, int]:
-    if isinstance(exc, ldap.INSUFFICIENT_ACCESS):
-        return "AD ruxsat bermadi: servis akkauntga bu OU da huquq berilmagan.", 403
-    if isinstance(exc, (ldap.SERVER_DOWN, ldap.TIMEOUT, ldap.CONNECT_ERROR)):
-        return "DC bilan aloqa uzildi.", 503
-    return "AD so'rovni rad etdi. Server logini ko'ring.", 502
-
-
-def client_ip(request: Request) -> str:
-    return request.client.host if request.client else "?"
+@app.exception_handler(Exception)
+def on_crash(request: Request, _: Exception):
+    return failure(request, PanelError("Ichki xato. Server logini ko'ring.", 500, "internal_error"))
 
 
 def current(request: Request) -> Session:
     session = sessions.get(request.cookies.get(COOKIE))
     if session is None:
-        raise PanelError("Sessiya tugagan, qayta kiring.", 401)
+        raise PanelError("Sessiya tugagan, qayta kiring.", 401, "unauthorized")
     return session
 
 
@@ -124,32 +133,27 @@ def me_payload(session: Session) -> dict:
             "domain": settings.realm.lower(), "upn_suffix": settings.upn_suffix}
 
 
-@app.post("/api/login")
+@app.post("/api/login", include_in_schema=False)
 def login(body: LoginBody, request: Request, response: Response):
     ip, typed = client_ip(request), body.username.strip()
-    name = typed.split("\\", 1)[-1]
-    if not limiter.reserve(name, ip):
-        audit.write(typed, "login", "", "rad etildi", ip, "urinishlar ko'p")
-        raise PanelError("Urinishlar ko'p. 15 daqiqadan keyin qayta urining.", 429)
     try:
         with directory.connect() as ad:
-            entry = ad.find_login(name)
-            sam = entry.get("sAMAccountName") if entry else None
-            if not sam or not kerberos.check_password(settings, sam, body.password):
+            entry = verify_login(ad, typed, body.password, f"ip:{ip}", 30)
+            if entry is None:
                 raise PanelError("Login yoki parol noto'g'ri.", 401)
-            limiter.success(name, ip)
             if not ad.is_panel_admin(entry.dn):
                 raise PanelError(f"Sizda ruxsat yo'q: {settings.admin_group} guruhiga a'zo emassiz.", 403)
     except PanelError as exc:
         audit.write(typed, "login", "", "rad etildi", ip, exc.message)
         raise
+    sam = entry.get("sAMAccountName")
     token, session = sessions.create(username=sam, display_name=entry.get("displayName") or sam, dn=entry.dn)
     audit.write(sam, "login", "", "ok", ip)
     response.set_cookie(COOKIE, token, secure=True, httponly=True, samesite="strict", path="/")
     return me_payload(session)
 
 
-@app.post("/api/logout")
+@app.post("/api/logout", include_in_schema=False)
 def logout(request: Request, response: Response, session: Session = Depends(writer)):
     sessions.drop(request.cookies.get(COOKIE))
     audit.write(session.username, "logout", "", "ok", client_ip(request))
@@ -157,24 +161,24 @@ def logout(request: Request, response: Response, session: Session = Depends(writ
     return {"ok": True}
 
 
-@app.get("/api/me")
+@app.get("/api/me", include_in_schema=False)
 def me(session: Session = Depends(current)):
     return me_payload(session)
 
 
-@app.get("/api/tree")
+@app.get("/api/tree", include_in_schema=False)
 def tree(dn: str, _: Session = Depends(current)):
     with directory.connect() as ad:
         return ad.tree(dn)
 
 
-@app.get("/api/objects")
+@app.get("/api/objects", include_in_schema=False)
 def objects(dn: str, _: Session = Depends(current)):
     with directory.connect() as ad:
         return ad.objects(dn)
 
 
-@app.get("/api/search")
+@app.get("/api/search", include_in_schema=False)
 def search(q: str, _: Session = Depends(current)):
     q = q.strip()
     if not 2 <= len(q) <= 100:
@@ -183,71 +187,120 @@ def search(q: str, _: Session = Depends(current)):
         return ad.find(q)
 
 
-@app.get("/api/object")
+@app.get("/api/object", include_in_schema=False)
 def details(dn: str, session: Session = Depends(current)):
     with directory.connect() as ad:
         return ad.details(dn, session.dn)
 
 
-@app.get("/api/password-policy")
+@app.get("/api/password-policy", include_in_schema=False)
 def policy(_: Session = Depends(current)):
     with directory.connect() as ad:
         return ad.password_policy()
 
 
-@app.get("/api/audit")
+@app.get("/api/audit", include_in_schema=False)
 def audit_tail(_: Session = Depends(current)):
     return audit.tail(200)
 
 
 def change(request: Request, session: Session, action: str, target: str, work):
-    """Ruxsatni AD dan qayta tekshiradi, amalni bajaradi va natijani logga yozadi."""
-    ip = client_ip(request)
-    # Avval niyat yoziladi: log yozilmasa, AD ga tegilmaydi.
-    audit.write(session.username, action, target, "boshlandi", ip)
-    try:
-        with directory.connect() as ad:
-            if not ad.is_panel_admin(session.dn):
-                sessions.drop(request.cookies.get(COOKIE))
-                raise PanelError("Panelga ruxsatingiz olib tashlangan.", 401)
-            result = work(ad)
-    except PanelError as exc:
-        audit.write(session.username, action, target, "xato", ip, exc.message)
-        raise
-    except ldap.LDAPError as exc:
-        audit.write(session.username, action, target, "xato", ip, ldap_message(exc)[0])
-        raise
-    except Exception:
-        audit.write(session.username, action, target, "xato", ip, "ichki xato, server logini ko'ring")
-        raise
-    audit.write(session.username, action, target, "ok", ip)
-    return result
+    """Ruxsatni AD dan qayta tekshiradi, keyin amalni jurnal bilan bajaradi."""
+    def checked(ad):
+        if not ad.is_panel_admin(session.dn):
+            sessions.drop(request.cookies.get(COOKIE))
+            raise PanelError("Panelga ruxsatingiz olib tashlangan.", 401)
+        return work(ad)
+    return audited(session.username, action, target, client_ip(request), checked)
 
 
-@app.post("/api/users")
+@app.post("/api/users", include_in_schema=False)
 def create_user(body: NewUser, request: Request, session: Session = Depends(writer)):
     clean = {k: v.strip() for k, v in body.model_dump(exclude={"password", "must_change"}).items()}
     extra = {k: clean[k] for k in ("mail", "title", "department", "description")}
     return change(request, session, "user yaratish", f"{clean['login']} ({clean['ou']})", lambda ad: ad.create_user(
-        clean["ou"], clean["first_name"], clean["last_name"], clean["login"], body.password, body.must_change, extra))
+        clean["ou"], clean["first_name"], clean["last_name"], clean["login"], body.password, body.must_change, extra).summary())
 
 
-@app.post("/api/users/disable")
+@app.post("/api/users/disable", include_in_schema=False)
 def disable_user(body: DnBody, request: Request, session: Session = Depends(writer)):
-    return change(request, session, "disable", body.dn, lambda ad: ad.set_disabled(body.dn, True, session.dn))
+    return change(request, session, "disable", body.dn, lambda ad: ad.set_disabled(body.dn, True, session.dn).summary())
 
 
-@app.post("/api/users/enable")
+@app.post("/api/users/enable", include_in_schema=False)
 def enable_user(body: DnBody, request: Request, session: Session = Depends(writer)):
-    return change(request, session, "enable", body.dn, lambda ad: ad.set_disabled(body.dn, False, session.dn))
+    return change(request, session, "enable", body.dn, lambda ad: ad.set_disabled(body.dn, False, session.dn).summary())
 
 
-@app.get("/healthz")
+# --- API ilovalari (panel adminlari boshqaradi) ---
+
+class NewApp(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(min_length=2, max_length=60, pattern=TEXT)
+    scopes: list[str] = Field(min_length=1, max_length=len(SCOPES))
+    ous: list[Annotated[str, Field(max_length=2048)]] = Field(min_length=1, max_length=50)
+    networks: list[Annotated[str, Field(max_length=50)]] = Field([], max_length=50)
+    expires_days: int | None = Field(None, ge=1, le=3650)
+
+
+def app_view(a: App) -> dict:
+    return {"id": a.id, "name": a.name, "scopes": a.scopes, "ous": a.ous, "networks": a.networks, "active": a.active,
+            "revoked": bool(a.revoked_at), "created_at": a.created_at, "created_by": a.created_by,
+            "expires_at": a.expires_at, "last_used_at": a.last_used_at}
+
+
+@app.get("/api/apps", include_in_schema=False)
+def list_apps(_: Session = Depends(current)):
+    return {"scopes": SCOPES, "items": [app_view(a) for a in apps.list()]}
+
+
+@app.post("/api/apps", include_in_schema=False)
+def create_app(body: NewApp, request: Request, session: Session = Depends(writer)):
+    if unknown := set(body.scopes) - set(SCOPES):
+        raise PanelError(f"Noma'lum huquq: {', '.join(sorted(unknown))}")
+    networks = []
+    for text in body.networks:
+        try:
+            networks.append(str(ipaddress.ip_network(text, strict=False)))
+        except ValueError:
+            raise PanelError(f"IP yoki tarmoq noto'g'ri: {text}") from None
+    for ou in body.ous:
+        if not any(is_within(ou, m) for m in settings.managed_ous):
+            raise PanelError(f"Bu OU ni panel boshqarmaydi: {ou}", 403, "ou_not_allowed")
+
+    def work(ad):
+        for ou in body.ous:
+            if ad.read(ou, ["objectClass"]).kind not in ("ou", "container"):
+                raise PanelError(f"Bu OU emas: {ou}")
+        return apps.create(body.name, sorted(set(body.scopes)), body.ous, networks, body.expires_days, session.username)
+    created, key = change(request, session, "ilova yaratish", f"{body.name}: {', '.join(sorted(set(body.scopes)))}", work)
+    return {"app": app_view(created), "key": key}
+
+
+@app.post("/api/apps/{app_id}/rotate", include_in_schema=False)
+def rotate_app(app_id: str, request: Request, session: Session = Depends(writer)):
+    name = apps.get(app_id).name
+    return {"key": change(request, session, "ilova kalitini almashtirish", name, lambda _: apps.rotate(app_id))}
+
+
+@app.post("/api/apps/{app_id}/revoke", include_in_schema=False)
+def revoke_app(app_id: str, request: Request, session: Session = Depends(writer)):
+    name = apps.get(app_id).name
+    change(request, session, "ilovani o'chirish", name, lambda _: apps.revoke(app_id))
+    return {"ok": True}
+
+
+@app.get("/healthz", include_in_schema=False)
 def healthz():
     return {"ok": True}
 
 
-@app.get("/")
+@app.get("/docs", include_in_schema=False)
+def docs():
+    return FileResponse(STATIC / "docs.html")
+
+
+@app.get("/", include_in_schema=False)
 def index():
     return FileResponse(STATIC / "index.html")
 
